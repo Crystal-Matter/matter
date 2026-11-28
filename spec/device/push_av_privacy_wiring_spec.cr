@@ -72,15 +72,13 @@ describe "Push AV camera privacy wiring" do
     allows.call(Matter::Cluster::PushAvStreamTransport::StreamUsage::LiveView).should be_false
   end
 
-  it "rejects a supported stream usage removed from camera priorities" do
+  it "rejects a stream usage unsupported by the camera" do
     device = PushAvPrivacyDevice.new
     clusters = device.message_handler.clusters
     camera = clusters[{1_u16, PushAvCamera::CLUSTER_ID}].as(PushAvCamera)
     push = clusters[{1_u16, Matter::Cluster::PushAvStreamTransport::CLUSTER_ID}]
       .as(Matter::Cluster::PushAvStreamTransport)
-    camera.apply_stream_priorities(PushAvCamera::SetStreamPrioritiesRequest.new([
-      PushAvCamera::StreamUsage::Recording,
-    ])).success?.should be_true
+    camera.supported_stream_usages.should_not contain(PushAvCamera::StreamUsage::Analysis)
 
     push.request_is_case_session = true
     push.request_fabric_index = 1_u8
@@ -89,7 +87,7 @@ describe "Push AV camera privacy wiring" do
     push.video_stream_exists = ->(_id : UInt16) { true }
     cmaf = PushAvTransport::Tlv::CmafContainerOptions.new(PushAvTransport::CmafInterface::Interface1, 1000_u16, 500_u16)
     trigger = PushAvTransport::Tlv::TriggerOptions.new(PushAvTransport::TriggerType::Command, max_pre_roll_len: 0_u16)
-    options = PushAvTransport::Tlv::TransportOptions.new(PushAvTransport::StreamUsage::LiveView, 1_u16,
+    options = PushAvTransport::Tlv::TransportOptions.new(PushAvTransport::StreamUsage::Analysis, 1_u16,
       "https://host.test/ingest/", trigger, PushAvTransport::IngestMethod::CmafIngest,
       PushAvTransport::Tlv::ContainerOptions.new(PushAvTransport::ContainerFormat::Cmaf, cmaf),
       video_streams: [PushAvTransport::Tlv::VideoStream.new("main", 1_u16)])
