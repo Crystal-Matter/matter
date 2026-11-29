@@ -188,7 +188,9 @@ module MatterCameraMediaInterop
     end
 
     def host_accept_offer(session : Provider::Session, sdp : String) : String
-      media_host_post("/accept-offer", {session_id: session.id, sdp: sdp})["sdp"].as_s
+      media_host_post("/accept-offer", {session_id: session.id, sdp: sdp,
+                                        video: session.video_streams.try(&.present?) || false,
+                                        audio: session.audio_streams.try(&.present?) || false})["sdp"].as_s
     end
 
     def host_ice_candidates(session : Provider::Session, candidates : Array(Provider::IceCandidate)) : Nil
