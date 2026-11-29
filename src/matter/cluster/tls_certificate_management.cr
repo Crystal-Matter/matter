@@ -7,6 +7,17 @@ require "../crypto/pkcs10"
 require "openssl_ext"
 require "log"
 
+lib LibCrypto
+  fun x509_store_new = X509_STORE_new : X509_STORE
+end
+
+lib LibSSL
+  fun ssl_ctx_set_cert_store = SSL_CTX_set_cert_store(ctx : SSLContext, store : LibCrypto::X509_STORE)
+  fun ssl_ctx_use_certificate = SSL_CTX_use_certificate(ctx : SSLContext, cert : LibCrypto::X509) : Int
+  fun ssl_ctx_use_privatekey = SSL_CTX_use_PrivateKey(ctx : SSLContext, key : LibCrypto::EvpPKey*) : Int
+  fun ssl_ctx_check_private_key = SSL_CTX_check_private_key(ctx : SSLContext) : Int
+end
+
 module Matter
   module Cluster
     # Matter 1.6 TLS Certificate Management, revision 1. This cluster is
@@ -30,6 +41,7 @@ module Matter
       NONCE_BYTES                 =        32
       MAX_CSR_BYTES               =      3000
       MAX_SIGNATURE_BYTES         =       128
+      SSL_CTRL_EXTRA_CHAIN_CERT   =        14
 
       class RootRecord
         include Storage::Record
@@ -273,6 +285,46 @@ module Matter
 
       def has_provisioned_client?(fabric : UInt8, ccdid : UInt16) : Bool
         !!client(fabric, ccdid).try(&.certificate)
+      end
+
+      # Trusted host code receives a TLS context, not a copy of the private key.
+      # Replace Crystal's default root store so only the fabric's selected CA
+      # can authenticate this destination.
+      def client_context_for_host(fabric : UInt8, caid : UInt16, ccdid : UInt16?) : OpenSSL::SSL::Context::Client?
+        return unless installed?(fabric)
+        root_entry = root(fabric, caid) || return
+        client_entry = ccdid.try { |id| client(fabric, id) }
+        return if ccdid && !client_entry.try(&.certificate)
+
+        context = OpenSSL::SSL::Context::Client.new
+        store = LibCrypto.x509_store_new
+        raise OpenSSL::Error.new("X509_STORE_new") if store.null?
+        LibSSL.ssl_ctx_set_cert_store(context, store)
+        root_certificate = OpenSSL::X509::Certificate.from_der(root_entry.certificate)
+        unless LibCrypto.x509_store_add_cert(store, root_certificate) == 1
+          raise OpenSSL::Error.new("X509_STORE_add_cert")
+        end
+
+        if client_entry
+          client_der = client_entry.certificate || return
+          certificate = OpenSSL::X509::Certificate.from_der(client_der)
+          key = OpenSSL::PKey::EC.from_private_bytes(client_entry.private_key, Crypto::CRYPTO_EC_CURVE_NIST)
+          unless LibSSL.ssl_ctx_use_certificate(context, certificate) == 1 &&
+                 LibSSL.ssl_ctx_use_privatekey(context, key) == 1 &&
+                 LibSSL.ssl_ctx_check_private_key(context) == 1
+            raise OpenSSL::Error.new("Push AV TLS client certificate/key")
+          end
+          client_entry.intermediate_certificates.each do |encoded|
+            intermediate = OpenSSL::X509::Certificate.from_der(encoded)
+            extra = LibCrypto.x509_dup(intermediate)
+            raise OpenSSL::Error.new("X509_dup") if extra.null?
+            unless LibSSL.ssl_ctx_ctrl(context, SSL_CTRL_EXTRA_CHAIN_CERT, 0, extra) == 1
+              LibCrypto.x509_free(extra)
+              raise OpenSSL::Error.new("SSL_CTX_add_extra_chain_cert")
+            end
+          end
+        end
+        context
       end
 
       def remove_fabric(fabric : UInt8) : Nil

@@ -7,6 +7,14 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Push AV provisioned TLS context
+
+- Let trusted host code resolve a fabric-scoped TLS Client Management endpoint
+  into a verified OpenSSL client context using its selected root and optional
+  client certificate, without exporting the private key or writing it to disk.
+- Bind the context to the provisioned endpoint hostname and port before CMAF
+  upload, and verify HTTPS delivery against an independent TLS peer.
+
 ### Push AV host media lifecycle
 
 - Expose a fabric-scoped, detached connection configuration to trusted media

@@ -58,12 +58,18 @@ CASE context. The callback must use the authenticated fabric passed to it.
 The optional `Matter::Media::CmafIngestPublisher` host adapter can upload
 already-muxed manifest, initialization, and media segment bytes over HTTPS.
 Require `matter/media/cmaf_ingest_publisher` explicitly, then pass the allocated
-publishing-point URL, session number, and an OpenSSL client context configured
-with the provisioned root and any client certificate. It uses the SDK camera
+publishing-point URL, session number, and an OpenSSL client context. Trusted
+host code can obtain that context from the root TLS Client Management cluster
+with `client_context_for_host(fabric_index, tls_endpoint_id, publishing_url)`.
+The lookup returns `nil` for another fabric, an unknown endpoint, or a URL
+whose hostname or port differs from the provisioned destination. It loads only
+the selected fabric root into the verification store and adds the optional
+client certificate and its key in memory. The private key is never returned to
+the host or written to a temporary file. The publisher uses the SDK camera
 app's `session_<number>/index.mpd`, `<track>/<track>.init`, and
 `<track>/segment_<number>.m4s` PUT paths and content types. The caller must
 only report Begin after media starts and End after the final upload. The host
-still owns capture, encoding, CMAF muxing, TLS credential selection, retries,
+still owns capture, encoding, CMAF muxing, TLS provisioning policy, retries,
 and cluster lifecycle wiring; the configuration-only example does not upload.
 The independent HTTPS peer GitHub lane verifies actual bytes, paths, and
 content types from this adapter. It also allocates and activates a Push AV
