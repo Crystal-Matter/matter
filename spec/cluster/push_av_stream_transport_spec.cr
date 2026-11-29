@@ -337,6 +337,24 @@ describe PushAv do
       .transport_configurations.first.transport_status.should eq(PushAv::TransportStatus::Inactive)
   end
 
+  it "gives trusted host callbacks a cloned, fabric-scoped connection configuration" do
+    cluster = push_av_fixture
+    allocation = cluster.allocate_push_transport(PushAv::Tlv::AllocateRequest.new(push_av_options))
+      .as(PushAv::Tlv::AllocateResponse)
+    id = allocation.transport_configuration.connection_id
+
+    cluster.transport_configuration_for_host(2_u8, id).should be_nil
+    entry = cluster.transport_configuration_for_host(1_u8, id).as(PushAv::Tlv::TransportConfiguration)
+    options = entry.transport_options.as(PushAv::Tlv::TransportOptions)
+    options.url.should eq("https://host.test/ingest/")
+    options.tls_endpoint_id.should eq(1_u16)
+    options.video_streams.as(Array(PushAv::Tlv::VideoStream)) << PushAv::Tlv::VideoStream.new("injected", 1_u16)
+
+    fresh = cluster.transport_configuration_for_host(1_u8, id).as(PushAv::Tlv::TransportConfiguration)
+    fresh.transport_options.as(PushAv::Tlv::TransportOptions).video_streams
+      .as(Array(PushAv::Tlv::VideoStream)).map(&.name).should eq(["main"])
+  end
+
   it "tracks TLS endpoint references for allocation and deallocation" do
     cluster = push_av_fixture
     references = [] of Tuple(UInt8, UInt16, Int8)
