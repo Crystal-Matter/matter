@@ -103,7 +103,12 @@ def run(args):
         allocated = controller.command(
             f"cameraavstreammanagement audio-stream-allocate 3 0 1 48000 64000 16 {NODE_ID} 1"
         )
-        audio_id = int(controller.expect(r"audioStreamID[^0-9]*(\d+)", 90, allocated).group(1))
+        # The SDK generic command path logs this response as raw TLV rather
+        # than through its generated AudioStreamAllocateResponse field logger.
+        audio_id = int(controller.expect(
+            r"CommandId = 0x1,[\s\S]*?CommandFields =[\s\S]*?0x0 = (\d+) \(unsigned\)",
+            90, allocated,
+        ).group(1))
         controller.expect(r">>>[ \t]*", 30, allocated)
         connected = controller.command(f"webrtc connect {NODE_ID} 1")
         controller.expect(r"Attempting to establish WebRTC connection", 30, connected)
