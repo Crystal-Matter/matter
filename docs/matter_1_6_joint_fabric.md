@@ -772,8 +772,12 @@ with the official v1.6 JFC, verifies its SDK-held Anchor ICAC CSR, then has a
 Crystal A Anchor complete JCM and validate the cross-signed ICAC and Datastore
 registration. It then restarts B before re-reading both fabrics, the committed
 cross-ICAC, and AdministratorFabricIndex, and has the still-running SDK JFC
-read B's Fabrics over its original CASE fabric. Its dedicated Linux workflow
-passed with the official SDK JFC/JFA binaries. This checks an independent JCM
+read B's Fabrics over its original CASE fabric. The SDK JFC then attempts to
+open a new Joint Commissioning window on that bootstrap fabric; the fixture
+requires `UnsupportedAccess` after B's AdministratorFabricIndex has switched
+to A, and checks that the rejected command did not change B's committed
+identity. The dedicated Linux workflow previously passed the JCM and restart
+path with the official SDK JFC/JFA binaries. This checks an independent JCM
 implementation and post-commit recovery; the official
 multi-ecosystem certification cases are separate coverage.
 The [integrated JCM run](https://github.com/Crystal-Matter/matter/actions/runs/39691566828)
