@@ -7,6 +7,12 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Push AV HTTPS media delivery adapter
+
+- Add a host-facing publisher for pre-muxed CMAF manifest, initialization, and
+  media segments using SDK-compatible session and track paths. A separate
+  HTTPS peer E2E checks the uploaded paths, content types, and bytes.
+
 ### Push AV stream usage validation
 
 - Reject Push AV allocations and modifications for usages absent from the
