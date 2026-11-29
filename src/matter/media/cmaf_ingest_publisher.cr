@@ -1,0 +1,74 @@
+require "http/client"
+require "uri"
+require "../error"
+
+module Matter
+  module Media
+    # Uploads already-muxed CMAF Interface-1 data to a Push AV publishing point.
+    # Capture, encoding, and fragment muxing belong to the host application.
+    class CmafIngestPublisher
+      MANIFEST_NAME               = "index.mpd"
+      INITIALIZATION_SUFFIX       = ".init"
+      SEGMENT_PREFIX              = "segment_"
+      SEGMENT_SUFFIX              = ".m4s"
+      MANIFEST_CONTENT_TYPE       = "application/dash+xml"
+      INITIALIZATION_CONTENT_TYPE = "video/mp4"
+      SEGMENT_CONTENT_TYPE        = "video/iso.segment"
+
+      @client : HTTP::Client
+      @base_path : String
+
+      def initialize(base_url : String, @session_number : UInt64,
+                     tls : OpenSSL::SSL::Context::Client)
+        uri = URI.parse(base_url)
+        host = uri.host
+        unless uri.scheme == "https" && host && !host.empty? && uri.path.ends_with?("/") &&
+               uri.query.nil? && uri.fragment.nil? && uri.user.nil? && uri.password.nil?
+          raise ArgumentError.new("CMAF publishing point must be an HTTPS base URL ending in /")
+        end
+        @base_path = uri.path
+        @client = HTTP::Client.new(host, uri.port || 443, tls: tls)
+        @client.connect_timeout = 10
+        @client.read_timeout = 30
+        @client.write_timeout = 30
+      rescue ex : URI::Error
+        raise ArgumentError.new("CMAF publishing point URL is invalid: #{ex.message}")
+      end
+
+      def close : Nil
+        @client.close
+      end
+
+      def publish_manifest(data : Bytes) : Nil
+        upload(MANIFEST_NAME, MANIFEST_CONTENT_TYPE, data)
+      end
+
+      def publish_initialization(track : String, data : Bytes) : Nil
+        name = encoded_track(track)
+        upload("#{name}/#{name}#{INITIALIZATION_SUFFIX}", INITIALIZATION_CONTENT_TYPE, data)
+      end
+
+      def publish_segment(track : String, sequence : UInt32, data : Bytes) : Nil
+        raise ArgumentError.new("CMAF segment sequence must be positive") if sequence.zero?
+        name = encoded_track(track)
+        upload("#{name}/#{SEGMENT_PREFIX}#{sequence.to_s.rjust(4, '0')}#{SEGMENT_SUFFIX}", SEGMENT_CONTENT_TYPE, data)
+      end
+
+      private def encoded_track(track : String) : String
+        unless track.bytesize.in?(1..16) && track != "." && track != ".."
+          raise ArgumentError.new("CMAF track name must be 1 to 16 bytes and cannot be a path parent")
+        end
+        URI.encode_path_segment(track)
+      end
+
+      private def upload(suffix : String, content_type : String, data : Bytes) : Nil
+        path = "#{@base_path}session_#{@session_number}/#{suffix}"
+        response = @client.exec("PUT", path, HTTP::Headers{"Content-Type" => content_type}, data)
+        return if response.status_code.in?(200..299)
+        raise TransportError.new("CMAF ingest rejected #{path} with HTTP #{response.status_code}")
+      rescue ex : IO::Error | OpenSSL::Error
+        raise TransportError.new("CMAF ingest upload failed for #{path}: #{ex.message}", cause: ex)
+      end
+    end
+  end
+end

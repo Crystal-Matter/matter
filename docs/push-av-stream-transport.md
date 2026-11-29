@@ -50,6 +50,19 @@ Set `on_manual_trigger` to schedule a manual upload; then call
 `report_transport_begin` and `report_transport_end` when the upload actually
 starts and ends, passing the real CMAF session number. The cluster does not
 open TLS sockets, capture video/audio, generate CMAF segments, or upload data.
+The optional `Matter::Media::CmafIngestPublisher` host adapter can upload
+already-muxed manifest, initialization, and media segment bytes over HTTPS.
+Require `matter/media/cmaf_ingest_publisher` explicitly, then pass the allocated
+publishing-point URL, session number, and an OpenSSL client context configured
+with the provisioned root and any client certificate. It uses the SDK camera
+app's `session_<number>/index.mpd`, `<track>/<track>.init`, and
+`<track>/segment_<number>.m4s` PUT paths and content types. The caller must
+only report Begin after media starts and End after the final upload. The host
+still owns capture, encoding, CMAF muxing, TLS credential selection, retries,
+and cluster lifecycle wiring; the configuration-only example does not upload.
+The independent HTTPS peer GitHub lane verifies actual bytes, paths, and
+content types from this adapter. It does not validate media decoding or full
+CMAF Ingest conformance.
 Only one reported CMAF session can be active per connection. Repeated Begin,
 an End without Begin, and an End with a different session number are rejected.
 The Begin reporter accepts the actual `TriggerType` so a Motion transport
