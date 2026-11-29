@@ -20,7 +20,11 @@ module Matter
 
       def initialize(base_url : String, @session_number : UInt64,
                      tls : OpenSSL::SSL::Context::Client)
-        uri = URI.parse(base_url)
+        uri = begin
+          URI.parse(base_url)
+        rescue ex : URI::Error
+          raise ArgumentError.new("CMAF publishing point URL is invalid: #{ex.message}")
+        end
         host = uri.host
         unless uri.scheme == "https" && host && !host.empty? && uri.path.ends_with?("/") &&
                uri.query.nil? && uri.fragment.nil? && uri.user.nil? && uri.password.nil?
@@ -31,8 +35,6 @@ module Matter
         @client.connect_timeout = 10
         @client.read_timeout = 30
         @client.write_timeout = 30
-      rescue ex : URI::Error
-        raise ArgumentError.new("CMAF publishing point URL is invalid: #{ex.message}")
       end
 
       def close : Nil
