@@ -7,6 +7,12 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Push AV host media lifecycle
+
+- Expose a fabric-scoped, detached connection configuration to trusted media
+  callbacks and verify manual-triggered CMAF upload and Begin/End reporting
+  against an independent HTTPS peer.
+
 ### Push AV HTTPS media delivery adapter
 
 - Add a host-facing publisher for pre-muxed CMAF manifest, initialization, and
