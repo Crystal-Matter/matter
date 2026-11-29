@@ -1,6 +1,6 @@
 require "json"
+require "../src/matter"
 require "../src/matter/media/cmaf_ingest_publisher"
-require "../src/matter/cluster/push_av_stream_transport"
 
 alias PushAv = Matter::Cluster::PushAvStreamTransport
 
