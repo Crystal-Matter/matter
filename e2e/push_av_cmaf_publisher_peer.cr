@@ -21,7 +21,9 @@ rescue ArgumentError
 end
 publisher.close
 
-client = HTTP::Client.new(uri.host.not_nil!, uri.port.not_nil!, tls: context)
+host = uri.host || raise Matter::ProtocolError.new("peer URL has no host")
+port = uri.port || raise Matter::ProtocolError.new("peer URL has no port")
+client = HTTP::Client.new(host, port, tls: context)
 response = client.exec("GET", "/__received")
 raise Matter::TransportError.new("peer receipt unavailable") unless response.status_code == 200
 received = JSON.parse(response.body).as_a

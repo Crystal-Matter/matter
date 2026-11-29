@@ -25,9 +25,9 @@ module Matter
         rescue ex : URI::Error
           raise ArgumentError.new("CMAF publishing point URL is invalid: #{ex.message}")
         end
-        host = uri.host
-        unless uri.scheme == "https" && host && !host.empty? && uri.path.ends_with?("/") &&
-               uri.query.nil? && uri.fragment.nil? && uri.user.nil? && uri.password.nil?
+        host = uri.host || raise ArgumentError.new("CMAF publishing point requires a host")
+        if uri.scheme != "https" || host.empty? || !uri.path.ends_with?("/") ||
+           !uri.query.nil? || !uri.fragment.nil? || !uri.user.nil? || !uri.password.nil?
           raise ArgumentError.new("CMAF publishing point must be an HTTPS base URL ending in /")
         end
         @base_path = uri.path
