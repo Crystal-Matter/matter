@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/sdk-camera-controller-media.yml'
       - 'e2e/interop/sdk_camera_controller_media.py'
+      - 'e2e/interop/sdk_camera_controller_opus.py'
       - 'e2e/interop/camera_media_host.py'
       - 'examples/matter_camera_media_interop_device.cr'
       - 'src/matter/cluster/camera_av_stream_management.cr'
@@ -81,10 +82,20 @@ jobs:
             --camera tmp/interop-sdk-camera/matter_camera_media \
             --media-python /tmp/sdk-camera-media-venv/bin/python \
             --log-dir tmp/interop-sdk-camera
+      - name: Verify SDK Controller to Crystal Camera decoded Opus
+        timeout-minutes: 15
+        run: |
+          python3 e2e/interop/sdk_camera_controller_opus.py \
+            --sdk tmp/connectedhomeip \
+            --camera tmp/interop-sdk-camera/matter_camera_media \
+            --media-python /tmp/sdk-camera-media-venv/bin/python \
+            --log-dir tmp/interop-sdk-camera-opus
       - name: Upload build and protocol logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: sdk-camera-controller-media-logs
-          path: tmp/interop-sdk-camera/*.log
+          path: |
+            tmp/interop-sdk-camera/*.log
+            tmp/interop-sdk-camera-opus/*.log
           if-no-files-found: warn

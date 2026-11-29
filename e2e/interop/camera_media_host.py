@@ -101,21 +101,37 @@ async def answer(request):
 
 
 async def accept_offer(request):
-    """Answer a Matter Requestor's SDP offer with synthetic camera video."""
+    """Answer a Matter Requestor's SDP offer with selected camera tracks."""
     body = await request.json()
     session_id = body["session_id"]
     if session_id in peers:
         raise web.HTTPConflict(text="duplicate session")
+    video = body.get("video", True)
+    audio = body.get("audio", False)
+    if not video and not audio:
+        raise web.HTTPBadRequest(text="no selected media tracks")
     pc = RTCPeerConnection()
-    track = PatternTrack(width=640, height=480)
-    sender = pc.addTrack(track)
-    transceiver = next(t for t in pc.getTransceivers() if t.sender == sender)
-    codecs = [codec for codec in RTCRtpSender.getCapabilities("video").codecs
-              if codec.mimeType.lower() == "video/h264"]
-    if not codecs:
-        raise web.HTTPServiceUnavailable(text="H.264 codec unavailable")
-    transceiver.setCodecPreferences(codecs)
-    peers[session_id] = (pc, track, None)
+    track = None
+    if video:
+        track = PatternTrack(width=640, height=480)
+        sender = pc.addTrack(track)
+        transceiver = next(t for t in pc.getTransceivers() if t.sender == sender)
+        codecs = [codec for codec in RTCRtpSender.getCapabilities("video").codecs
+                  if codec.mimeType.lower() == "video/h264"]
+        if not codecs:
+            raise web.HTTPServiceUnavailable(text="H.264 codec unavailable")
+        transceiver.setCodecPreferences(codecs)
+    audio_track = None
+    if audio:
+        audio_track = ToneTrack()
+        sender = pc.addTrack(audio_track)
+        transceiver = next(t for t in pc.getTransceivers() if t.sender == sender)
+        codecs = [codec for codec in RTCRtpSender.getCapabilities("audio").codecs
+                  if codec.mimeType.lower() == "audio/opus"]
+        if not codecs:
+            raise web.HTTPServiceUnavailable(text="Opus codec unavailable")
+        transceiver.setCodecPreferences(codecs)
+    peers[session_id] = (pc, track, audio_track)
     try:
         await pc.setRemoteDescription(RTCSessionDescription(sdp=body["sdp"], type="offer"))
         await pc.setLocalDescription(await pc.createAnswer())
@@ -149,7 +165,8 @@ async def end(request):
 
 
 async def state(request):
-    return web.json_response({str(key): {"connection": pc.connectionState, "frames": track.frames,
+    return web.json_response({str(key): {"connection": pc.connectionState,
+                                         "frames": track.frames if track else 0,
                                          "audio_frames": audio.frames if audio else 0}
                               for key, (pc, track, audio) in peers.items()})
 
