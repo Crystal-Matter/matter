@@ -107,6 +107,15 @@ module Matter
         end
       end
 
+      # Trusted host media code can resolve the complete allocation outside a
+      # Matter request. The returned record is detached from the live catalog.
+      def transport_configuration_for_host(fabric_index : UInt8, connection_id : UInt16) : Tlv::TransportConfiguration?
+        expire_due
+        return unless valid_fabric?(fabric_index)
+        entry = find_owned(fabric_index, connection_id) || return
+        clone_configuration(entry)
+      end
+
       def allocate_push_transport(request : Tlv::AllocateRequest) : Tlv::AllocateResponse | InteractionModel::Status
         expire_due
         fabric = accessing_fabric
