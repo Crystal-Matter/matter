@@ -318,7 +318,7 @@ module Matter
             intermediate = OpenSSL::X509::Certificate.from_der(encoded)
             extra = LibCrypto.x509_dup(intermediate)
             raise OpenSSL::Error.new("X509_dup") if extra.null?
-            unless LibSSL.ssl_ctx_ctrl(context, SSL_CTRL_EXTRA_CHAIN_CERT, 0, extra) == 1
+            unless LibSSL.ssl_ctx_ctrl(context, SSL_CTRL_EXTRA_CHAIN_CERT, 0, extra.as(Pointer(Void))) == 1
               LibCrypto.x509_free(extra)
               raise OpenSSL::Error.new("SSL_CTX_add_extra_chain_cert")
             end
