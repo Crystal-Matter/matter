@@ -7,6 +7,12 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Push AV stream usage validation
+
+- Reject Push AV allocations and modifications for usages absent from the
+  co-located Camera AV cluster's SupportedStreamUsages, matching the pinned
+  Matter 1.6 SDK's `InvalidStreamUsage` response.
+
 ### Matter 1.6 SDK Joint Fabric recovery coverage
 
 - Restart a Crystal Joint Fabric Administrator after JCM with an official SDK

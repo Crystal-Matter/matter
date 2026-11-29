@@ -73,6 +73,7 @@ module Matter
       property on_manual_trigger : Proc(UInt8, UInt16, ActivationReason, Tlv::MotionTimeControl?, Bytes?, Bool)?
       property on_reference_change : Proc(UInt8, UInt16, Int8, Bool)?
       property on_modify_active : Proc(UInt8, UInt16, Tlv::TransportOptions, Bool)?
+      property stream_usage_supported : Proc(StreamUsage, Bool)?
       property privacy_allows : Proc(StreamUsage, Bool)?
       property transport_busy : Proc(UInt8, UInt16, Bool)?
 
@@ -477,6 +478,9 @@ module Matter
       end
 
       private def validate_options(options : Tlv::TransportOptions, fabric : UInt8) : InteractionModel::Status
+        if @stream_usage_supported.try { |check| !check.call(options.stream_usage) }
+          return InteractionModel::Status.cluster_failure(StatusCode::InvalidStreamUsage)
+        end
         videos = options.video_streams || [] of Tlv::VideoStream
         audios = options.audio_streams || [] of Tlv::AudioStream
         return InteractionModel::Status.constraint_error if videos.any? { |stream| !stream.name.bytesize.in?(MIN_STREAM_NAME_BYTES..MAX_STREAM_NAME_BYTES) }
