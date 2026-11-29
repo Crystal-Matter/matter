@@ -3,9 +3,10 @@ require "../src/matter"
 require "../src/matter/media/cmaf_ingest_publisher"
 
 alias PushAv = Matter::Cluster::PushAvStreamTransport
+alias TlsCert = Matter::Cluster::TlsCertificateManagement
+alias TlsClient = Matter::Cluster::TlsClientManagement
 
 HOST_FABRIC_INDEX   =   1_u8
-HOST_TLS_ENDPOINT   =  1_u16
 HOST_VIDEO_STREAM   =  1_u16
 HOST_SESSION_NUMBER = 43_u64
 
@@ -35,8 +36,29 @@ push = PushAv.new
 push.request_is_case_session = true
 push.request_fabric_index = HOST_FABRIC_INDEX
 push.fabric_installed = ->(fabric : UInt8) { fabric == HOST_FABRIC_INDEX }
+certificates = TlsCert.new
+certificates.request_is_case_session = true
+certificates.request_fabric_index = HOST_FABRIC_INDEX
+certificates.fabric_installed = ->(fabric : UInt8) { fabric == HOST_FABRIC_INDEX }
+tls = TlsClient.new
+tls.request_is_case_session = true
+tls.request_fabric_index = HOST_FABRIC_INDEX
+tls.fabric_installed = ->(fabric : UInt8) { fabric == HOST_FABRIC_INDEX }
+tls.certificate_management = certificates
+root_der = OpenSSL::X509::Certificate.from_pem(File.read(ca_file)).to_der
+root = certificates.provision_root_certificate(TlsCert::Tlv::ProvisionRootCertificateRequest.new(root_der, nil))
+  .as(TlsCert::Tlv::ProvisionRootCertificateResponse)
+peer_host = uri.host || raise Matter::ProtocolError.new("peer URL has no host")
+peer_port = uri.port || raise Matter::ProtocolError.new("peer URL has no port")
+endpoint = tls.provision_endpoint(TlsClient::Tlv::ProvisionEndpointRequest.new(peer_host.to_slice, peer_port.to_u16,
+  root.caid, nil, nil)).as(TlsClient::Tlv::ProvisionEndpointResponse)
+tls_endpoint_id = endpoint.endpoint_id
+raise Matter::ProtocolError.new("other fabric obtained Push AV TLS context") if tls.client_context_for_host(2_u8, tls_endpoint_id, url)
+raise Matter::ProtocolError.new("different host obtained Push AV TLS context") if tls.client_context_for_host(HOST_FABRIC_INDEX, tls_endpoint_id, "https://wrong.test/publishing/")
+host_context = tls.client_context_for_host(HOST_FABRIC_INDEX, tls_endpoint_id, url) ||
+               raise Matter::ProtocolError.new("provisioned Push AV TLS context missing")
 push.tls_endpoint_exists = ->(fabric : UInt8, id : UInt16) do
-  fabric == HOST_FABRIC_INDEX && id == HOST_TLS_ENDPOINT
+  fabric == HOST_FABRIC_INDEX && id == tls_endpoint_id
 end
 push.video_stream_exists = ->(id : UInt16) { id == HOST_VIDEO_STREAM }
 push.on_status_change = ->(_fabric : UInt8, _id : UInt16, _status : PushAv::TransportStatus) { true }
@@ -48,7 +70,7 @@ end
 
 cmaf = PushAv::Tlv::CmafContainerOptions.new(PushAv::CmafInterface::Interface1, 1000_u16, 500_u16)
 trigger = PushAv::Tlv::TriggerOptions.new(PushAv::TriggerType::Command, max_pre_roll_len: 0_u16)
-options = PushAv::Tlv::TransportOptions.new(PushAv::StreamUsage::Recording, HOST_TLS_ENDPOINT,
+options = PushAv::Tlv::TransportOptions.new(PushAv::StreamUsage::Recording, tls_endpoint_id,
   url, trigger, PushAv::IngestMethod::CmafIngest,
   PushAv::Tlv::ContainerOptions.new(PushAv::ContainerFormat::Cmaf, cmaf),
   video_streams: [PushAv::Tlv::VideoStream.new("camera1", HOST_VIDEO_STREAM)])
@@ -65,7 +87,7 @@ push.on_manual_trigger = ->(fabric : UInt8, id : UInt16, reason : PushAv::Activa
   allocated = entry.transport_options || raise Matter::ProtocolError.new("Push AV allocation lost options")
   name = allocated.video_streams.try(&.first?.try(&.name)) ||
          raise Matter::ProtocolError.new("Push AV allocation has no video stream")
-  active_publisher = Matter::Media::CmafIngestPublisher.new(allocated.url, HOST_SESSION_NUMBER, context)
+  active_publisher = Matter::Media::CmafIngestPublisher.new(allocated.url, HOST_SESSION_NUMBER, host_context)
   active_publisher.publish_manifest(manifest)
   raise Matter::ProtocolError.new("Push AV Begin was rejected") unless push.report_transport_begin(fabric, id, reason, HOST_SESSION_NUMBER)
   active_publisher.publish_initialization(name, initialization)
