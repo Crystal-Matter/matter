@@ -304,6 +304,21 @@ def run(args):
         jfc.expect(r"Fabrics:\s*[1-9]\d*\s+entries", 90, fabric_read)
         jfc.expect(JFC_PROMPT_PATTERN, 30, fabric_read)
         print("PASS: committed cross-ICAC survived B restart and SDK JFC CASE remained usable", flush=True)
+
+        # The original SDK JFC still has a usable CASE session on B's bootstrap
+        # fabric. After JCM, only the joined Administrator fabric may control
+        # B's next Joint Commissioning window.
+        rejected = jfc.command("pairing open-joint-commissioning-window 11 1 400 1000 1261")
+        jfc.expect(r"Received Command Response Status for Endpoint=1 Cluster=0x0000_0753 "
+                   r"Command=0x0000_0004 Status=0x7[Ee]", 90, rejected)
+        jfc.expect(JFC_PROMPT_PATTERN, 30, rejected)
+        after_rejection = inspect_identity(b_command)
+        for field in ("inspected_fabric_count", "inspected_administrator_fabric_index",
+                      "inspected_cross_signed_icac", "inspected_root_public_key",
+                      "inspected_node_id"):
+            if after_rejection.get(field) != recovered.get(field):
+                raise RuntimeError(f"Rejected SDK JFC window request changed B {field}")
+        print("PASS: original SDK JFC cannot control B's joined Administrator fabric", flush=True)
         print(f"PASS: live SDK JFC ↔ Crystal JFA Joint Commissioning; logs: {logs}", flush=True)
     finally:
         for process in reversed(processes):
