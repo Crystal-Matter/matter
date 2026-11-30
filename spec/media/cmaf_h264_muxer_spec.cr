@@ -43,7 +43,7 @@ describe Matter::Media::CmafH264Muxer do
     IO::ByteFormat::BigEndian.decode(UInt32, segment[trun + 8, 4]).should eq(3_u32)
     flags = samples.each_index.map do |index|
       IO::ByteFormat::BigEndian.decode(UInt32, segment[trun + 24 + index * 12, 4])
-    end
+    end.to_a
     flags.should eq([Matter::Media::CmafH264Muxer::SAMPLE_IS_NON_DEPENDENT,
                      Matter::Media::CmafH264Muxer::SAMPLE_IS_DEPENDENT_NON_SYNC,
                      Matter::Media::CmafH264Muxer::SAMPLE_IS_DEPENDENT_NON_SYNC])
