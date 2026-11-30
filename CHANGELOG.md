@@ -7,6 +7,12 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Pure Crystal H.264 CMAF fragments
+
+- Mux an already encoded H.264 IDR access unit into a single-track CMAF
+  initialization segment and movie-relative fragmented MP4 media segment.
+  Capture and H.264 encoding remain host responsibilities.
+
 ### Push AV CMAF manifest
 
 - Generate a static single-track DASH MPD in Crystal for already-muxed H.264
