@@ -52,7 +52,7 @@ module Matter
         write_box(output, "ftyp") do |io|
           io.write("iso6".to_slice)
           write_u32(io, 0_u32)
-          %w(iso6 cmfc mp41).each { |brand| io.write(brand.to_slice) }
+          %w[iso6 cmfc mp41].each { |brand| io.write(brand.to_slice) }
         end
         write_box(output, "moov") do |moov|
           write_movie_header(moov)
@@ -91,10 +91,10 @@ module Matter
         write_box(output, "styp") do |io|
           io.write("cmfs".to_slice)
           write_u32(io, 0_u32)
-          %w(cmfs iso6).each { |brand| io.write(brand.to_slice) }
+          %w[cmfs iso6].each { |brand| io.write(brand.to_slice) }
         end
         output.write(moof)
-        write_box(output, "mdat") { |io| io.write(payload) }
+        write_box(output, "mdat", &.write(payload))
         output.to_slice.dup
       end
 
@@ -192,7 +192,7 @@ module Matter
           end
           write_box(minf, "stbl") do |stbl|
             write_sample_description(stbl)
-            %w(stts stsc).each do |name|
+            %w[stts stsc].each do |name|
               write_box(stbl, name) do |table|
                 write_full_box_header(table)
                 write_u32(table, 0_u32)
@@ -259,7 +259,7 @@ module Matter
         bytes[0] & NAL_TYPE_MASK
       end
 
-      private def write_box(parent : IO::Memory, type : String, &block : IO::Memory ->) : Nil
+      private def write_box(parent : IO::Memory, type : String, & : IO::Memory ->) : Nil
         payload = IO::Memory.new
         yield payload
         size = payload.size.to_u64 + MP4_BOX_HEADER_BYTES

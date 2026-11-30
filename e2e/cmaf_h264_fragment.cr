@@ -1,6 +1,6 @@
 require "../src/matter/media/cmaf_h264_muxer"
 
-directory = ARGV.fetch(0)
+directory = ARGV.first? || raise ArgumentError.new("CMAF output directory missing")
 sps = File.read(File.join(directory, "sps.bin")).to_slice.dup
 pps = File.read(File.join(directory, "pps.bin")).to_slice.dup
 idr = File.read(File.join(directory, "idr.bin")).to_slice.dup
