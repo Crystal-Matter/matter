@@ -2,6 +2,7 @@ require "./cluster"
 require "./tls_client_management/types"
 require "./tls_certificate_management"
 require "../storage/record"
+require "uri"
 
 module Matter
   module Cluster
@@ -18,6 +19,7 @@ module Matter
       MIN_HOSTNAME_BYTES =         4
       MAX_HOSTNAME_BYTES =       253
       MAX_CERTIFICATE_ID = 65534_u16
+      DEFAULT_TLS_PORT   =   443_u16
 
       class EndpointRecord
         include Storage::Record
@@ -150,6 +152,21 @@ module Matter
 
       def has_endpoint?(fabric : UInt8, id : UInt16) : Bool
         !endpoint(fabric, id).nil?
+      end
+
+      # Bind the provisioned certificate material to the exact destination of
+      # this fabric's endpoint before giving trusted host code a TLS context.
+      def client_context_for_host(fabric : UInt8, id : UInt16, url : String) : OpenSSL::SSL::Context::Client?
+        return unless installed?(fabric)
+        entry = endpoint(fabric, id) || return
+        uri = URI.parse(url)
+        host = uri.host || return
+        return unless uri.scheme == "https" && entry.hostname == host.to_slice &&
+                      entry.port == (uri.port || DEFAULT_TLS_PORT) &&
+                      uri.user.nil? && uri.password.nil?
+        @certificate_management.try(&.client_context_for_host(fabric, entry.caid, entry.ccdid))
+      rescue URI::Error
+        nil
       end
 
       def client_in_use?(fabric : UInt8, ccdid : UInt16) : Bool

@@ -94,6 +94,19 @@ describe TlsClient do
       .endpoint.reference_count.should eq(0_u8)
   end
 
+  it "builds a verified host context only for its fabric and provisioned destination" do
+    client, certificates = tls_client_fixture
+    root = certificates.provision_root_certificate(TlsCert::Tlv::ProvisionRootCertificateRequest.new(tls_client_test_root, nil))
+      .as(TlsCert::Tlv::ProvisionRootCertificateResponse)
+    endpoint = client.provision_endpoint(tls_client_request(root.caid))
+      .as(TlsClient::Tlv::ProvisionEndpointResponse)
+    client.client_context_for_host(1_u8, endpoint.endpoint_id, "https://api.example.com/ingest/").should_not be_nil
+    client.client_context_for_host(2_u8, endpoint.endpoint_id, "https://api.example.com/ingest/").should be_nil
+    client.client_context_for_host(1_u8, endpoint.endpoint_id, "https://other.example.com/ingest/").should be_nil
+    client.client_context_for_host(1_u8, endpoint.endpoint_id, "https://api.example.com:444/ingest/").should be_nil
+    client.client_context_for_host(1_u8, endpoint.endpoint_id, "http://api.example.com/ingest/").should be_nil
+  end
+
   it "persists endpoints in a file store and rejects duplicate hostname and port" do
     path = File.join(Dir.tempdir, "matter-tls-client-#{Random::Secure.hex(6)}.yml")
     client, certificates = tls_client_fixture
@@ -149,6 +162,9 @@ describe TlsClient do
       .status.should eq(Matter::InteractionModel::StatusCode::Success)
 
     endpoint = client.provision_endpoint(tls_client_request(root.caid, ccdid: csr.ccdid)).as(TlsClient::Tlv::ProvisionEndpointResponse)
+    context = client.client_context_for_host(1_u8, endpoint.endpoint_id, "https://api.example.com/ingest/") ||
+              raise Matter::ProtocolError.new("provisioned client context missing")
+    LibSSL.ssl_ctx_check_private_key(context).should eq(1)
     certificates.client_in_use = ->(_fabric : UInt8, _ccdid : UInt16) { false }
     certificates.remove_client_certificate(TlsCert::Tlv::RemoveClientCertificateRequest.new(csr.ccdid)).status
       .should eq(Matter::InteractionModel::StatusCode::InvalidInState)
