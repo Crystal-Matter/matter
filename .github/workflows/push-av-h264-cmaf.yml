@@ -1,0 +1,26 @@
+name: Push AV H.264 CMAF mux
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/push-av-h264-cmaf.yml'
+      - 'src/matter/media/cmaf_h264_muxer.cr'
+      - 'spec/media/cmaf_h264_muxer_spec.cr'
+      - 'e2e/cmaf_h264_fragment.cr'
+      - 'e2e/support/verify_cmaf_h264.py'
+
+jobs:
+  independent-cmaf-decode:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: 1.22.0
+      - run: shards install
+      - name: Install independent H.264 encoder and MP4 verifier
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Verify fragmented MP4 from Crystal against FFmpeg
+        run: python3 e2e/support/verify_cmaf_h264.py tmp/interop-cmaf-h264
