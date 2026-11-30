@@ -24,7 +24,7 @@ module Matter
         raise ArgumentError.new("CMAF first segment must be positive") if @first_segment.zero?
         raise ArgumentError.new("CMAF requires at least one media segment") if segment_durations_ms.empty?
         raise ArgumentError.new("CMAF segment duration must be positive") if segment_durations_ms.any?(&.zero?)
-        if @first_segment.to_u64 + segment_durations_ms.size.to_u64 - 1 > UInt32::MAX.to_u64
+        if @first_segment.to_u64 + segment_durations_ms.size.to_u64 - 1_u64 > UInt32::MAX.to_u64
           raise ArgumentError.new("CMAF media segment sequence exceeds UInt32")
         end
         @segment_durations_ms = segment_durations_ms.dup
