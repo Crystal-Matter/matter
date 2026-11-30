@@ -8,6 +8,7 @@ on:
       - 'e2e/push_av_cmaf_publisher_peer.cr'
       - 'e2e/support/cmaf_ingest_peer.py'
       - 'src/matter/media/cmaf_ingest_publisher.cr'
+      - 'src/matter/media/cmaf_dash_manifest.cr'
 
 jobs:
   independent-https-peer:
