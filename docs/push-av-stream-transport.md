@@ -61,9 +61,17 @@ already-muxed manifest, initialization, and media segment bytes over HTTPS.
 segment and independently decodable IDR fragment from host-encoded H.264 NAL
 units without a production FFmpeg dependency. The host must supply SPS/PPS,
 accurate dimensions and timestamps, and encoded IDR access units; additional
-sample types, audio muxing, capture and encoding remain host work. Its
+video sample types, capture and encoding remain host work. Its
 independent GitHub lane generates an H.264 test sample and uses FFprobe and
 FFmpeg to parse and decode the resulting fragmented MP4.
+`Matter::Media::CmafOpusMuxer` can write a separate single-track Opus
+initialization segment and independently addressed one-packet fragment from
+host-encoded Opus. It accepts mono or stereo mapping-family-zero `OpusHead`,
+preserves pre-skip and output gain in `dOps`, and uses a 48 kHz media timescale.
+Require `matter/media/cmaf_opus_muxer` explicitly. The independent GitHub lane
+generates an Opus tone and verifies that FFprobe parses and FFmpeg decodes the
+fragmented MP4. Multi-packet fragments, combined audio/video media, capture,
+and Opus encoding remain host work.
 For a single H.264 track, `Matter::Media::CmafDashManifest` can render a static
 DASH MPD from the codec profile, dimensions, bandwidth, first segment number,
 and actual segment durations. Require `matter/media/cmaf_dash_manifest`
