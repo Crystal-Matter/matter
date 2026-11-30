@@ -30,4 +30,22 @@ describe Matter::Media::CmafH264Muxer do
       muxer.media_segment(1_u32, 0_u64, 90_000_u32, [Bytes[0x41, 0x01]])
     end
   end
+
+  it "writes sample timing and sync flags for an IDR followed by dependent pictures" do
+    muxer = Matter::Media::CmafH264Muxer.new(64_u16, 64_u16, sps, pps)
+    samples = [
+      Matter::Media::CmafH264Muxer::Sample.new(30_000_u32, [idr]),
+      Matter::Media::CmafH264Muxer::Sample.new(30_000_u32, [Bytes[0x41, 0x01]]),
+      Matter::Media::CmafH264Muxer::Sample.new(30_000_u32, [Bytes[0x41, 0x02]]),
+    ]
+    segment = muxer.media_segment(1_u32, 0_u64, samples)
+    trun = String.new(segment).index("trun") || raise Matter::ProtocolError.new("CMAF trun box missing")
+    IO::ByteFormat::BigEndian.decode(UInt32, segment[trun + 8, 4]).should eq(3_u32)
+    flags = samples.each_index.map do |index|
+      IO::ByteFormat::BigEndian.decode(UInt32, segment[trun + 24 + index * 12, 4])
+    end
+    flags.should eq([Matter::Media::CmafH264Muxer::SAMPLE_IS_NON_DEPENDENT,
+                     Matter::Media::CmafH264Muxer::SAMPLE_IS_DEPENDENT_NON_SYNC,
+                     Matter::Media::CmafH264Muxer::SAMPLE_IS_DEPENDENT_NON_SYNC])
+  end
 end
