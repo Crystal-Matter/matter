@@ -1,0 +1,31 @@
+require "../spec_helper"
+require "../../src/matter/media/cmaf_dash_manifest"
+
+private alias DashManifest = Matter::Media::CmafDashManifest
+
+describe Matter::Media::CmafDashManifest do
+  it "keeps the advertised timeline and object paths tied to the supplied fragments" do
+    durations = [1000_u16, 750_u16]
+    manifest = DashManifest.new("camera 1", "avc1.42E01E", 128_000_u32,
+      640_u16, 480_u16, 1001_u32, durations)
+    durations[0] = 500_u16
+    xml = manifest.render
+    xml.includes?("mediaPresentationDuration=\"PT1.750S\"").should be_true
+    xml.includes?("initialization=\"camera%201/camera%201.init\"").should be_true
+    xml.includes?("media=\"camera%201/segment_$Number%04d$.m4s\"").should be_true
+    xml.includes?("startNumber=\"1001\"").should be_true
+    xml.includes?("<S d=\"1000\"/><S d=\"750\"/>").should be_true
+  end
+
+  it "rejects malformed or unbounded track descriptions" do
+    expect_raises(ArgumentError) do
+      DashManifest.new("..", "avc1.42E01E", 128_000_u32, 640_u16, 480_u16, 1_u32, [1000_u16])
+    end
+    expect_raises(ArgumentError) do
+      DashManifest.new("camera", "<invalid>", 128_000_u32, 640_u16, 480_u16, 1_u32, [1000_u16])
+    end
+    expect_raises(ArgumentError) do
+      DashManifest.new("camera", "avc1.42E01E", 128_000_u32, 640_u16, 480_u16, UInt32::MAX, [1000_u16, 1000_u16])
+    end
+  end
+end

@@ -3,6 +3,7 @@
 import argparse
 import json
 import ssl
+import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -27,6 +28,33 @@ class Receiver(BaseHTTPRequestHandler):
         if self.path != "/__received":
             self.send_error(404)
             return
+        paths = {entry["path"] for entry in self.received}
+        namespace = {"dash": "urn:mpeg:dash:schema:mpd:2011"}
+        for entry in self.received:
+            if not entry["path"].endswith("/index.mpd"):
+                continue
+            try:
+                root = ET.fromstring(bytes.fromhex(entry["body"]))
+                template = root.find(".//dash:SegmentTemplate", namespace)
+                timeline = root.findall(".//dash:SegmentTimeline/dash:S", namespace)
+                representation = root.find(".//dash:Representation", namespace)
+                if (root.tag != "{urn:mpeg:dash:schema:mpd:2011}MPD"
+                        or root.get("type") != "static" or template is None
+                        or representation is None or len(timeline) != 1
+                        or not representation.get("codecs", "").startswith("avc1.")
+                        or int(timeline[0].get("d", "0")) != 1000):
+                    raise ValueError("invalid static video MPD")
+                base = entry["path"].rsplit("/", 1)[0]
+                initialization = template.get("initialization", "")
+                number = int(template.get("startNumber", "0"))
+                media = template.get("media", "").replace("$Number%04d$", f"{number:04d}")
+                if not initialization or number != 1001 or not media:
+                    raise ValueError("invalid CMAF segment template")
+                if f"{base}/{initialization}" not in paths or f"{base}/{media}" not in paths:
+                    raise ValueError("MPD references missing CMAF objects")
+            except (ET.ParseError, ValueError) as error:
+                self.send_error(422, str(error))
+                return
         body = json.dumps(self.received).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")

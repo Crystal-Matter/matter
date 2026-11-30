@@ -57,6 +57,13 @@ fabric or a missing connection; it does not borrow the last Matter request's
 CASE context. The callback must use the authenticated fabric passed to it.
 The optional `Matter::Media::CmafIngestPublisher` host adapter can upload
 already-muxed manifest, initialization, and media segment bytes over HTTPS.
+For a single H.264 track, `Matter::Media::CmafDashManifest` can render a static
+DASH MPD from the codec profile, dimensions, bandwidth, first segment number,
+and actual segment durations. Require `matter/media/cmaf_dash_manifest`
+explicitly. Its relative initialization and media paths match the publisher's
+SDK-style PUT paths; the independent HTTPS peer parses the MPD and checks that
+the referenced objects arrived. Hosts still must provide valid CMAF MP4
+initialization and fragmented media bytes.
 Require `matter/media/cmaf_ingest_publisher` explicitly, then pass the allocated
 publishing-point URL, session number, and an OpenSSL client context. Trusted
 host code can obtain that context from the root TLS Client Management cluster
