@@ -35,20 +35,20 @@ module Matter
         total_ms = @segment_durations_ms.reduce(0_u64) { |sum, segment_duration| sum + segment_duration.to_u64 }
         duration = "PT#{total_ms // TIMESCALE_MS.to_u64}.#{(total_ms % TIMESCALE_MS.to_u64).to_s.rjust(3, '0')}S"
         timeline = @segment_durations_ms.map { |milliseconds| %(<S d="#{milliseconds}"/>) }.join
-        <<-XML
-        <?xml version="1.0" encoding="utf-8"?>
-        <MPD xmlns="#{DASH_NAMESPACE}" profiles="#{DASH_PROFILE}" type="static" mediaPresentationDuration="#{duration}" minBufferTime="PT1S">
-          <Period start="PT0S">
-            <AdaptationSet id="0" contentType="video" mimeType="video/mp4" segmentAlignment="true" startWithSAP="1">
-              <Representation id="#{track}" codecs="#{@codecs}" bandwidth="#{@bandwidth}" width="#{@width}" height="#{@height}">
-                <SegmentTemplate timescale="#{TIMESCALE_MS}" startNumber="#{@first_segment}" initialization="#{track}/#{track}.init" media="#{track}/segment_$Number%04d$.m4s">
-                  <SegmentTimeline>#{timeline}</SegmentTimeline>
-                </SegmentTemplate>
-              </Representation>
-            </AdaptationSet>
-          </Period>
-        </MPD>
-        XML
+        [
+          %(<?xml version="1.0" encoding="utf-8"?>),
+          %(<MPD xmlns="#{DASH_NAMESPACE}" profiles="#{DASH_PROFILE}" type="static" mediaPresentationDuration="#{duration}" minBufferTime="PT1S">),
+          %(  <Period start="PT0S">),
+          %(    <AdaptationSet id="0" contentType="video" mimeType="video/mp4" segmentAlignment="true" startWithSAP="1">),
+          %(      <Representation id="#{track}" codecs="#{@codecs}" bandwidth="#{@bandwidth}" width="#{@width}" height="#{@height}">),
+          %(        <SegmentTemplate timescale="#{TIMESCALE_MS}" startNumber="#{@first_segment}" initialization="#{track}/#{track}.init" media="#{track}/segment_$Number%04d$.m4s">),
+          %(          <SegmentTimeline>#{timeline}</SegmentTimeline>),
+          %(        </SegmentTemplate>),
+          %(      </Representation>),
+          %(    </AdaptationSet>),
+          %(  </Period>),
+          %(</MPD>),
+        ].join('\n')
       end
     end
   end
