@@ -88,8 +88,12 @@ and cluster lifecycle wiring; the configuration-only example does not upload.
 The independent HTTPS peer GitHub lane verifies actual bytes, paths, and
 content types from this adapter. It also allocates and activates a Push AV
 connection, manually triggers a host upload using the detached configuration,
-and checks scoped Begin/End reports. It does not validate media decoding or
-full CMAF Ingest conformance.
+and checks scoped Begin/End reports. A separate integrated GitHub lane uses a
+real encoded H.264 sample to produce a Crystal CMAF initialization and media
+segment, uploads it with a Crystal DASH manifest through the provisioned TLS
+context, then has FFprobe and FFmpeg decode the objects received by the peer.
+Capture, encoding, continuous fragmentation and full CMAF Ingest conformance
+remain outside this test.
 Only one reported CMAF session can be active per connection. Repeated Begin,
 an End without Begin, and an End with a different session number are rejected.
 The Begin reporter accepts the actual `TriggerType` so a Motion transport

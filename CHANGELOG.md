@@ -7,6 +7,13 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Push AV H.264 peer interoperability
+
+- Compose the fabric-scoped Push AV allocation, provisioned TLS context,
+  Crystal DASH manifest and fragmented MP4 writer, manual-trigger lifecycle,
+  and HTTPS publisher in a GitHub E2E. An independent TLS peer receives the
+  objects, and FFprobe and FFmpeg decode the uploaded H.264 frame.
+
 ### Pure Crystal H.264 CMAF fragments
 
 - Mux an already encoded H.264 IDR access unit into a single-track CMAF
