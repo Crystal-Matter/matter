@@ -39,6 +39,9 @@ module Matter
       getter width : UInt16
       getter height : UInt16
 
+      @sps : Bytes
+      @pps : Bytes
+
       def initialize(@width : UInt16, @height : UInt16, sps : Bytes, pps : Bytes)
         raise ArgumentError.new("CMAF video dimensions must be positive") if width.zero? || height.zero?
         validate_parameter_set(sps, H264_SPS_NAL_TYPE)
