@@ -13,6 +13,11 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   initialization segment and movie-relative fragmented MP4 media segment.
   Capture and H.264 encoding remain host responsibilities.
 
+### Push AV CMAF manifest
+
+- Generate a static single-track DASH MPD in Crystal for already-muxed H.264
+  CMAF fragments, with SDK-style session/track paths and segment numbering.
+
 ### Push AV provisioned TLS context
 
 - Let trusted host code resolve a fabric-scoped TLS Client Management endpoint

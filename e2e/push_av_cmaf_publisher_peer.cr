@@ -1,6 +1,7 @@
 require "json"
 require "../src/matter"
 require "../src/matter/media/cmaf_ingest_publisher"
+require "../src/matter/media/cmaf_dash_manifest"
 
 alias PushAv = Matter::Cluster::PushAvStreamTransport
 alias TlsCert = Matter::Cluster::TlsCertificateManagement
@@ -16,7 +17,8 @@ uri = URI.parse(url)
 context = OpenSSL::SSL::Context::Client.new
 context.ca_certificates = ca_file
 
-manifest = %(<MPD type="static"><Period/></MPD>).to_slice
+manifest = Matter::Media::CmafDashManifest.new("camera1", "avc1.42E01E", 128_000_u32,
+  640_u16, 480_u16, 1001_u32, [1000_u16]).render.to_slice
 initialization = Bytes[0, 0, 0, 8, 0x66, 0x74, 0x79, 0x70]
 segment = Bytes[0, 0, 0, 8, 0x6D, 0x64, 0x61, 0x74]
 publisher = Matter::Media::CmafIngestPublisher.new(url, 42_u64, context)

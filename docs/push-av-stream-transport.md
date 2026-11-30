@@ -64,6 +64,13 @@ accurate dimensions and timestamps, and encoded IDR access units; additional
 sample types, audio muxing, capture and encoding remain host work. Its
 independent GitHub lane generates an H.264 test sample and uses FFprobe and
 FFmpeg to parse and decode the resulting fragmented MP4.
+For a single H.264 track, `Matter::Media::CmafDashManifest` can render a static
+DASH MPD from the codec profile, dimensions, bandwidth, first segment number,
+and actual segment durations. Require `matter/media/cmaf_dash_manifest`
+explicitly. Its relative initialization and media paths match the publisher's
+SDK-style PUT paths; the independent HTTPS peer parses the MPD and checks that
+the referenced objects arrived. The host supplies encoded media and any
+fragment forms beyond the single-IDR muxing path.
 Require `matter/media/cmaf_ingest_publisher` explicitly, then pass the allocated
 publishing-point URL, session number, and an OpenSSL client context. Trusted
 host code can obtain that context from the root TLS Client Management cluster
@@ -76,7 +83,7 @@ the host or written to a temporary file. The publisher uses the SDK camera
 app's `session_<number>/index.mpd`, `<track>/<track>.init`, and
 `<track>/segment_<number>.m4s` PUT paths and content types. The caller must
 only report Begin after media starts and End after the final upload. The host
-still owns capture, encoding, CMAF muxing, TLS provisioning policy, retries,
+still owns capture, encoding, broader CMAF muxing, TLS provisioning policy, retries,
 and cluster lifecycle wiring; the configuration-only example does not upload.
 The independent HTTPS peer GitHub lane verifies actual bytes, paths, and
 content types from this adapter. It also allocates and activates a Push AV
