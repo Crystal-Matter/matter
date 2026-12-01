@@ -2,8 +2,8 @@ require "io/memory"
 
 module Matter
   module Media
-    # Writes one Opus audio track as CMAF initialization and independent media
-    # fragments. The host supplies an OpusHead and encoded packets; capture and
+    # Writes one Opus audio track as CMAF initialization and media fragments.
+    # The host supplies an OpusHead and encoded packets; capture and
     # encoding belong to the host application.
     class CmafOpusMuxer
       TIMESCALE                   = 48_000_u32
@@ -40,6 +40,13 @@ module Matter
       getter input_sample_rate : UInt32
       getter output_gain : Int16
 
+      struct Sample
+        getter duration : UInt32
+        getter packet : Bytes
+
+        def initialize(@duration : UInt32, @packet : Bytes); end
+      end
+
       def initialize(opus_head : Bytes)
         unless opus_head.size == OPUS_HEAD_BYTES && opus_head[0, OPUS_HEAD_MAGIC.bytesize] == OPUS_HEAD_MAGIC.to_slice &&
                opus_head[OPUS_HEAD_VERSION_OFFSET] == OPUS_HEAD_VERSION &&
@@ -75,16 +82,30 @@ module Matter
         output.to_slice.dup
       end
 
-      # One Opus packet per fragment. Duration is in 48 kHz ticks.
+      # Convenience overload for one Opus packet. Duration is in 48 kHz ticks.
       def media_segment(sequence : UInt32, decode_time : UInt64, duration : UInt32,
                         packet : Bytes) : Bytes
-        raise ArgumentError.new("CMAF fragment sequence and duration must be positive") if sequence.zero? || duration.zero?
-        raise ArgumentError.new("CMAF Opus packet must be nonempty") if packet.empty?
-        if packet.size.to_u64 > UInt32::MAX.to_u64 - MP4_BOX_HEADER_BYTES
-          raise ArgumentError.new("CMAF Opus packet exceeds box capacity")
+        media_segment(sequence, decode_time, [Sample.new(duration, packet)])
+      end
+
+      # Packets are written in decode order with one duration per sample.
+      def media_segment(sequence : UInt32, decode_time : UInt64,
+                        samples : Array(Sample)) : Bytes
+        raise ArgumentError.new("CMAF fragment sequence must be positive") if sequence.zero?
+        raise ArgumentError.new("CMAF fragment needs at least one sample") if samples.empty?
+        raise ArgumentError.new("CMAF fragment has too many samples") if samples.size.to_u64 > UInt32::MAX.to_u64
+        payload_size = 0_u64
+        entries = [] of Tuple(UInt32, UInt32)
+        samples.each do |sample|
+          raise ArgumentError.new("CMAF sample duration must be positive") if sample.duration.zero?
+          raise ArgumentError.new("CMAF Opus packet must be nonempty") if sample.packet.empty?
+          packet_size = sample.packet.size.to_u64
+          payload_size += packet_size
+          raise ArgumentError.new("CMAF Opus packets exceed box capacity") if payload_size > UInt32::MAX.to_u64 - MP4_BOX_HEADER_BYTES
+          entries << {sample.duration, packet_size.to_u32}
         end
-        moof = movie_fragment(sequence, decode_time, duration, packet.size.to_u32, 0_u32)
-        moof = movie_fragment(sequence, decode_time, duration, packet.size.to_u32,
+        moof = movie_fragment(sequence, decode_time, entries, 0_u32)
+        moof = movie_fragment(sequence, decode_time, entries,
           (moof.size + MP4_BOX_HEADER_BYTES).to_u32)
         output = IO::Memory.new
         write_box(output, "styp") do |io|
@@ -93,12 +114,14 @@ module Matter
           %w[cmfs iso6].each { |brand| io.write(brand.to_slice) }
         end
         output.write(moof)
-        write_box(output, "mdat", &.write(packet))
+        write_box(output, "mdat") do |mdat|
+          samples.each { |sample| mdat.write(sample.packet) }
+        end
         output.to_slice.dup
       end
 
       private def movie_fragment(sequence : UInt32, decode_time : UInt64,
-                                 duration : UInt32, sample_size : UInt32, data_offset : UInt32) : Bytes
+                                 entries : Array(Tuple(UInt32, UInt32)), data_offset : UInt32) : Bytes
         output = IO::Memory.new
         write_box(output, "moof") do |moof|
           write_box(moof, "mfhd") do |mfhd|
@@ -116,10 +139,12 @@ module Matter
             end
             write_box(traf, "trun") do |trun|
               write_full_box_header(trun, flags: TRUN_DATA_OFFSET_AND_SAMPLE)
-              write_u32(trun, 1_u32)
+              write_u32(trun, entries.size.to_u32)
               write_u32(trun, data_offset)
-              write_u32(trun, duration)
-              write_u32(trun, sample_size)
+              entries.each do |duration, sample_size|
+                write_u32(trun, duration)
+                write_u32(trun, sample_size)
+              end
             end
           end
         end
