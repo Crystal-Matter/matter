@@ -12,6 +12,8 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Mux an already encoded H.264 IDR access unit into a single-track CMAF
   initialization segment and movie-relative fragmented MP4 media segment.
   Capture and H.264 encoding remain host responsibilities.
+- Mux multiple timed H.264 samples into one fragment, with an IDR first sample
+  and dependent non-sync flags for following pictures.
 
 ### Push AV CMAF manifest
 
