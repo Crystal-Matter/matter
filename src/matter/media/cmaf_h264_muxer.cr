@@ -6,38 +6,46 @@ module Matter
     # fragments. The caller supplies encoded NAL units, SPS/PPS, and timestamps;
     # capture and H.264 encoding belong to the host.
     class CmafH264Muxer
-      TIMESCALE                   = 90_000_u32
-      TRACK_ID                    =      1_u32
-      SAMPLE_DESCRIPTION_ID       =      1_u32
-      NEXT_TRACK_ID               =      2_u32
-      SAMPLE_ENTRY_DATA_REFERENCE =      1_u16
-      AVC_NAL_LENGTH_BYTES        =          4
-      MAX_AVC_PARAMETER_SET_BYTES =     65_535
-      MAX_AVC_NAL_BYTES           = UInt32::MAX
-      TFHD_DEFAULT_BASE_IS_MOOF   =   0x020000_u32
-      TRUN_DATA_OFFSET_AND_SAMPLE =   0x000701_u32
-      SAMPLE_IS_NON_DEPENDENT     = 0x02000000_u32
-      MOVIE_TRACK_ENABLED_FLAGS   =   0x000007_u32
-      SELF_CONTAINED_DATA_FLAGS   =   0x000001_u32
-      VIDEO_MEDIA_HEADER_FLAGS    =   0x000001_u32
-      H264_SPS_NAL_TYPE           =           7_u8
-      H264_PPS_NAL_TYPE           =           8_u8
-      H264_IDR_NAL_TYPE           =           5_u8
-      NAL_TYPE_MASK               =        0x1F_u8
-      AVC_CONFIGURATION_VERSION   =           1_u8
-      AVC_LENGTH_SIZE_FIELD       =        0xFF_u8
-      AVC_SPS_COUNT_FIELD         =        0xE1_u8
-      AVC_PPS_COUNT               =           1_u8
-      MEDIA_LANGUAGE_UNDEFINED    =     0x55C4_u16
-      FIXED_ONE                   = 0x00010000_u32
-      MATRIX_BOTTOM_RIGHT         = 0x40000000_u32
-      VIDEO_RESOLUTION            = 0x00480000_u32
-      VIDEO_DEPTH                 =     0x0018_u16
-      VIDEO_PREDEFINED            =     0xFFFF_u16
-      MP4_BOX_HEADER_BYTES        =              8
+      TIMESCALE                    = 90_000_u32
+      TRACK_ID                     =      1_u32
+      SAMPLE_DESCRIPTION_ID        =      1_u32
+      NEXT_TRACK_ID                =      2_u32
+      SAMPLE_ENTRY_DATA_REFERENCE  =      1_u16
+      AVC_NAL_LENGTH_BYTES         =          4
+      MAX_AVC_PARAMETER_SET_BYTES  =     65_535
+      MAX_AVC_NAL_BYTES            = UInt32::MAX
+      TFHD_DEFAULT_BASE_IS_MOOF    =   0x020000_u32
+      TRUN_DATA_OFFSET_AND_SAMPLE  =   0x000701_u32
+      SAMPLE_IS_NON_DEPENDENT      = 0x02000000_u32
+      SAMPLE_IS_DEPENDENT_NON_SYNC = 0x01010000_u32
+      MOVIE_TRACK_ENABLED_FLAGS    =   0x000007_u32
+      SELF_CONTAINED_DATA_FLAGS    =   0x000001_u32
+      VIDEO_MEDIA_HEADER_FLAGS     =   0x000001_u32
+      H264_SPS_NAL_TYPE            =           7_u8
+      H264_PPS_NAL_TYPE            =           8_u8
+      H264_IDR_NAL_TYPE            =           5_u8
+      NAL_TYPE_MASK                =        0x1F_u8
+      AVC_CONFIGURATION_VERSION    =           1_u8
+      AVC_LENGTH_SIZE_FIELD        =        0xFF_u8
+      AVC_SPS_COUNT_FIELD          =        0xE1_u8
+      AVC_PPS_COUNT                =           1_u8
+      MEDIA_LANGUAGE_UNDEFINED     =     0x55C4_u16
+      FIXED_ONE                    = 0x00010000_u32
+      MATRIX_BOTTOM_RIGHT          = 0x40000000_u32
+      VIDEO_RESOLUTION             = 0x00480000_u32
+      VIDEO_DEPTH                  =     0x0018_u16
+      VIDEO_PREDEFINED             =     0xFFFF_u16
+      MP4_BOX_HEADER_BYTES         =              8
 
       getter width : UInt16
       getter height : UInt16
+
+      struct Sample
+        getter duration : UInt32
+        getter nals : Array(Bytes)
+
+        def initialize(@duration : UInt32, @nals : Array(Bytes)); end
+      end
 
       @sps : Bytes
       @pps : Bytes
@@ -72,23 +80,42 @@ module Matter
         output.to_slice.dup
       end
 
-      # One independently decodable AVC access unit per fragment. NAL units
-      # must omit Annex B start codes; the muxer writes AVCC length prefixes.
+      # Convenience overload for one independently decodable access unit.
+      # NAL units omit Annex B start codes; the muxer writes AVCC prefixes.
       def media_segment(sequence : UInt32, decode_time : UInt64, duration : UInt32,
                         nals : Array(Bytes)) : Bytes
-        raise ArgumentError.new("CMAF fragment sequence and duration must be positive") if sequence.zero? || duration.zero?
-        raise ArgumentError.new("CMAF fragment needs an IDR access unit") unless nals.any? { |nal| nal_type(nal) == H264_IDR_NAL_TYPE }
-        raise ArgumentError.new("CMAF NAL units must be nonempty") if nals.any?(&.empty?)
-        sample = IO::Memory.new
-        nals.each do |nal|
-          raise ArgumentError.new("CMAF NAL unit exceeds AVCC length") if nal.size.to_u64 > MAX_AVC_NAL_BYTES.to_u64
-          write_u32(sample, nal.size.to_u32)
-          sample.write(nal)
+        media_segment(sequence, decode_time, [Sample.new(duration, nals)])
+      end
+
+      # Each sample is one AVC access unit. The first sample must be an IDR;
+      # later samples may be dependent pictures in the same CMAF fragment.
+      def media_segment(sequence : UInt32, decode_time : UInt64,
+                        samples : Array(Sample)) : Bytes
+        raise ArgumentError.new("CMAF fragment sequence must be positive") if sequence.zero?
+        raise ArgumentError.new("CMAF fragment needs at least one sample") if samples.empty?
+        raise ArgumentError.new("CMAF fragment needs an IDR first sample") unless samples.first.nals.any? { |nal| nal_type(nal) == H264_IDR_NAL_TYPE }
+        raise ArgumentError.new("CMAF fragment has too many samples") if samples.size.to_u64 > UInt32::MAX.to_u64
+        payload_buffer = IO::Memory.new
+        entries = [] of Tuple(UInt32, UInt32, UInt32)
+        samples.each do |sample|
+          raise ArgumentError.new("CMAF sample duration must be positive") if sample.duration.zero?
+          raise ArgumentError.new("CMAF sample needs NAL units") if sample.nals.empty?
+          raise ArgumentError.new("CMAF NAL units must be nonempty") if sample.nals.any?(&.empty?)
+          sample_start = payload_buffer.size
+          sample.nals.each do |nal|
+            raise ArgumentError.new("CMAF NAL unit exceeds AVCC length") if nal.size.to_u64 > MAX_AVC_NAL_BYTES.to_u64
+            write_u32(payload_buffer, nal.size.to_u32)
+            payload_buffer.write(nal)
+          end
+          sample_size = payload_buffer.size - sample_start
+          raise ArgumentError.new("CMAF sample exceeds AVCC length") if sample_size.to_u64 > UInt32::MAX.to_u64
+          flags = sample.nals.any? { |nal| nal_type(nal) == H264_IDR_NAL_TYPE } ? SAMPLE_IS_NON_DEPENDENT : SAMPLE_IS_DEPENDENT_NON_SYNC
+          entries << {sample.duration, sample_size.to_u32, flags}
         end
-        payload = sample.to_slice
+        payload = payload_buffer.to_slice
         raise ArgumentError.new("CMAF sample exceeds box capacity") if payload.size.to_u64 > UInt32::MAX.to_u64 - MP4_BOX_HEADER_BYTES
-        moof = movie_fragment(sequence, decode_time, duration, payload.size.to_u32, 0_u32)
-        moof = movie_fragment(sequence, decode_time, duration, payload.size.to_u32,
+        moof = movie_fragment(sequence, decode_time, entries, 0_u32)
+        moof = movie_fragment(sequence, decode_time, entries,
           (moof.size + MP4_BOX_HEADER_BYTES).to_u32)
         output = IO::Memory.new
         write_box(output, "styp") do |io|
@@ -102,7 +129,7 @@ module Matter
       end
 
       private def movie_fragment(sequence : UInt32, decode_time : UInt64,
-                                 duration : UInt32, sample_size : UInt32, data_offset : UInt32) : Bytes
+                                 entries : Array(Tuple(UInt32, UInt32, UInt32)), data_offset : UInt32) : Bytes
         output = IO::Memory.new
         write_box(output, "moof") do |moof|
           write_box(moof, "mfhd") do |mfhd|
@@ -120,11 +147,13 @@ module Matter
             end
             write_box(traf, "trun") do |trun|
               write_full_box_header(trun, flags: TRUN_DATA_OFFSET_AND_SAMPLE)
-              write_u32(trun, 1_u32)
+              write_u32(trun, entries.size.to_u32)
               write_u32(trun, data_offset)
-              write_u32(trun, duration)
-              write_u32(trun, sample_size)
-              write_u32(trun, SAMPLE_IS_NON_DEPENDENT)
+              entries.each do |duration, sample_size, flags|
+                write_u32(trun, duration)
+                write_u32(trun, sample_size)
+                write_u32(trun, flags)
+              end
             end
           end
         end

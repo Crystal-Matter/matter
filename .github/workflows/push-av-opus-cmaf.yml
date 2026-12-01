@@ -1,0 +1,26 @@
+name: Push AV Opus CMAF mux
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/push-av-opus-cmaf.yml'
+      - 'src/matter/media/cmaf_opus_muxer.cr'
+      - 'spec/media/cmaf_opus_muxer_spec.cr'
+      - 'e2e/cmaf_opus_fragment.cr'
+      - 'e2e/support/verify_cmaf_opus.py'
+
+jobs:
+  independent-opus-decode:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: 1.22.0
+      - run: shards install
+      - name: Install independent Opus encoder and MP4 verifier
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Verify fragmented MP4 from Crystal against FFmpeg
+        run: python3 e2e/support/verify_cmaf_opus.py tmp/interop-cmaf-opus

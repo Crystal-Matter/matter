@@ -12,13 +12,21 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Compose the fabric-scoped Push AV allocation, provisioned TLS context,
   Crystal DASH manifest and fragmented MP4 writer, manual-trigger lifecycle,
   and HTTPS publisher in a GitHub E2E. An independent TLS peer receives the
-  objects, and FFprobe and FFmpeg decode the uploaded H.264 frame.
+  objects, and FFprobe and FFmpeg decode the uploaded H.264 frames.
+
+### Pure Crystal Opus CMAF fragments
+
+- Mux a host-encoded mono or stereo Opus packet into a single-track CMAF
+  initialization segment and movie-relative fragmented MP4 media segment.
+  Capture and Opus encoding remain host responsibilities.
 
 ### Pure Crystal H.264 CMAF fragments
 
 - Mux an already encoded H.264 IDR access unit into a single-track CMAF
   initialization segment and movie-relative fragmented MP4 media segment.
   Capture and H.264 encoding remain host responsibilities.
+- Mux multiple timed H.264 samples into one fragment, with an IDR first sample
+  and dependent non-sync flags for following pictures.
 
 ### Push AV CMAF manifest
 
