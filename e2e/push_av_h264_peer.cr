@@ -7,11 +7,13 @@ alias PushAv = Matter::Cluster::PushAvStreamTransport
 alias TlsCert = Matter::Cluster::TlsCertificateManagement
 alias TlsClient = Matter::Cluster::TlsClientManagement
 
-HOST_FABRIC_INDEX   =     1_u8
-HOST_VIDEO_STREAM   =    1_u16
-HOST_SESSION_NUMBER =   44_u64
-HOST_SEGMENT_NUMBER = 1001_u32
-VIDEO_TIMESCALE     = Matter::Media::CmafH264Muxer::TIMESCALE
+HOST_FABRIC_INDEX    =     1_u8
+HOST_VIDEO_STREAM    =    1_u16
+HOST_SESSION_NUMBER  =   44_u64
+HOST_SEGMENT_NUMBER  = 1001_u32
+VIDEO_TIMESCALE      = Matter::Media::CmafH264Muxer::TIMESCALE
+HOST_SAMPLE_DURATION = VIDEO_TIMESCALE // 3_u32
+HOST_FRAME_COUNT     = 3
 
 sample_dir = ARGV.first? || raise ArgumentError.new("H.264 sample directory missing")
 url = ENV.fetch("PUSH_AV_CMAF_PEER_URL")
@@ -21,10 +23,13 @@ host = uri.host || raise Matter::ProtocolError.new("peer URL has no host")
 port = uri.port || raise Matter::ProtocolError.new("peer URL has no port")
 sps = File.read(File.join(sample_dir, "sps.bin")).to_slice.dup
 pps = File.read(File.join(sample_dir, "pps.bin")).to_slice.dup
-idr = File.read(File.join(sample_dir, "idr.bin")).to_slice.dup
+frames = (0...HOST_FRAME_COUNT).map do |index|
+  File.read(File.join(sample_dir, "frame_#{index}.bin")).to_slice.dup
+end
 muxer = Matter::Media::CmafH264Muxer.new(64_u16, 64_u16, sps, pps)
 initialization = muxer.initialization_segment
-segment = muxer.media_segment(HOST_SEGMENT_NUMBER, 0_u64, VIDEO_TIMESCALE, [idr])
+samples = frames.map { |nal| Matter::Media::CmafH264Muxer::Sample.new(HOST_SAMPLE_DURATION, [nal]) }
+segment = muxer.media_segment(HOST_SEGMENT_NUMBER, 0_u64, samples)
 codec = "avc1.#{sps[1, 3].hexstring.upcase}"
 manifest = Matter::Media::CmafDashManifest.new("camera1", codec, 128_000_u32,
   64_u16, 64_u16, HOST_SEGMENT_NUMBER, [1000_u16]).render.to_slice

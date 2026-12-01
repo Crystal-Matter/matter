@@ -12,7 +12,8 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Compose the fabric-scoped Push AV allocation, provisioned TLS context,
   Crystal DASH manifest and fragmented MP4 writer, manual-trigger lifecycle,
   and HTTPS publisher in a GitHub E2E. An independent TLS peer receives the
-  objects, and FFprobe and FFmpeg decode the uploaded H.264 frames.
+  objects, and FFprobe and FFmpeg decode three changing H.264 frames with
+  I/P/P picture types and expected timestamps.
 
 ### Pure Crystal Opus CMAF fragments
 

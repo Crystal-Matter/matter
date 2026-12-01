@@ -23,17 +23,22 @@ def split_annex_b(data):
 def generate_sample(directory):
     h264 = directory / "encoded.h264"
     subprocess.run(
-        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=1",
-         "-frames:v", "1", "-c:v", "libx264", "-profile:v", "baseline", "-pix_fmt", "yuv420p",
-         "-x264-params", "keyint=1:min-keyint=1:scenecut=0", "-f", "h264", str(h264)],
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=3",
+         "-frames:v", "3", "-c:v", "libx264", "-profile:v", "baseline", "-pix_fmt", "yuv420p",
+         "-x264-params", "keyint=3:min-keyint=3:scenecut=0:bframes=0", "-f", "h264", str(h264)],
         check=True,
     )
     nals = list(split_annex_b(h264.read_bytes()))
-    for name, nal_type in (("sps", 7), ("pps", 8), ("idr", 5)):
+    for name, nal_type in (("sps", 7), ("pps", 8)):
         selected = next((nal for nal in nals if nal[0] & 0x1F == nal_type), None)
         if selected is None:
             raise RuntimeError(f"generated sample has no {name} NAL unit")
         (directory / f"{name}.bin").write_bytes(selected)
+    pictures = [nal for nal in nals if nal[0] & 0x1F in (1, 5)]
+    if len(pictures) != 3 or [nal[0] & 0x1F for nal in pictures] != [5, 1, 1]:
+        raise RuntimeError("expected one IDR and two non-IDR AVC access units")
+    for index, nal in enumerate(pictures):
+        (directory / f"frame_{index}.bin").write_bytes(nal)
 
 
 def wait_for_peer(port_file, peer, timeout=10):
@@ -74,15 +79,23 @@ def verify_uploaded_media(received, directory):
     decoded = json.loads(result)["streams"]
     if len(decoded) != 1 or decoded[0].get("codec_name") != "h264" or \
        decoded[0].get("width") != 64 or decoded[0].get("height") != 64 or \
-       decoded[0].get("nb_read_frames") != "1":
-        raise RuntimeError(f"FFprobe did not decode uploaded H.264: {decoded}")
+       decoded[0].get("nb_read_frames") != "3":
+        raise RuntimeError(f"FFprobe did not decode three uploaded H.264 frames: {decoded}")
+    frame_data = json.loads(subprocess.check_output(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_frames",
+         "-show_entries", "frame=best_effort_timestamp,pict_type", "-of", "json", str(stream)],
+        text=True,
+    ))["frames"]
+    if [frame.get("best_effort_timestamp") for frame in frame_data] != [0, 30000, 60000] or \
+       [frame.get("pict_type") for frame in frame_data] != ["I", "P", "P"]:
+        raise RuntimeError(f"unexpected uploaded CMAF frame timing/types: {frame_data}")
     frame_hashes = subprocess.check_output(
-        ["ffmpeg", "-v", "error", "-i", str(stream), "-frames:v", "1", "-f", "framemd5", "-"],
+        ["ffmpeg", "-v", "error", "-i", str(stream), "-frames:v", "3", "-f", "framemd5", "-"],
         text=True,
     )
     frames = [line for line in frame_hashes.splitlines() if line and not line.startswith("#")]
-    if len(frames) != 1:
-        raise RuntimeError(f"FFmpeg did not decode the uploaded frame: {frame_hashes}")
+    if len(frames) != 3 or len({line.split(",")[-1].strip() for line in frames}) != 3:
+        raise RuntimeError(f"FFmpeg did not decode three changing uploaded frames: {frame_hashes}")
 
 
 def main():
@@ -123,7 +136,7 @@ def main():
             with urlopen(f"https://127.0.0.1:{port}/__received", context=context, timeout=10) as response:
                 received = json.load(response)
             verify_uploaded_media(received, directory)
-            print("PASS: independent TLS peer received and decoded Crystal Push AV H.264 CMAF media")
+            print("PASS: independent TLS peer received and decoded three changing Crystal Push AV H.264 CMAF frames")
         except Exception:
             if peer_log.exists():
                 print(peer_log.read_text(errors="replace"))
