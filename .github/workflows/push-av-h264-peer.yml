@@ -1,0 +1,31 @@
+name: Push AV H.264 CMAF peer
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/push-av-h264-peer.yml'
+      - 'e2e/push_av_h264_peer.cr'
+      - 'e2e/support/verify_push_av_h264_peer.py'
+      - 'e2e/support/cmaf_ingest_peer.py'
+      - 'src/matter/media/cmaf_h264_muxer.cr'
+      - 'src/matter/media/cmaf_dash_manifest.cr'
+      - 'src/matter/media/cmaf_ingest_publisher.cr'
+      - 'src/matter/cluster/push_av_stream_transport.cr'
+      - 'src/matter/cluster/tls_certificate_management.cr'
+      - 'src/matter/cluster/tls_client_management.cr'
+
+jobs:
+  independent-h264-peer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: 1.22.0
+      - run: shards install
+      - name: Install independent H.264 encoder and decoder
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Verify Push AV upload to independent H.264 CMAF peer
+        run: python3 e2e/support/verify_push_av_h264_peer.py --work-dir tmp/interop-push-av-h264-peer

@@ -1,0 +1,109 @@
+require "../src/matter"
+require "../src/matter/media/cmaf_h264_muxer"
+require "../src/matter/media/cmaf_dash_manifest"
+require "../src/matter/media/cmaf_ingest_publisher"
+
+alias PushAv = Matter::Cluster::PushAvStreamTransport
+alias TlsCert = Matter::Cluster::TlsCertificateManagement
+alias TlsClient = Matter::Cluster::TlsClientManagement
+
+HOST_FABRIC_INDEX    =     1_u8
+HOST_VIDEO_STREAM    =    1_u16
+HOST_SESSION_NUMBER  =   44_u64
+HOST_SEGMENT_NUMBER  = 1001_u32
+VIDEO_TIMESCALE      = Matter::Media::CmafH264Muxer::TIMESCALE
+HOST_SAMPLE_DURATION = VIDEO_TIMESCALE // 3_u32
+HOST_FRAME_COUNT     = 3
+
+sample_dir = ARGV.first? || raise ArgumentError.new("H.264 sample directory missing")
+url = ENV.fetch("PUSH_AV_CMAF_PEER_URL")
+ca_file = ENV.fetch("PUSH_AV_CMAF_PEER_CA")
+uri = URI.parse(url)
+host = uri.host || raise Matter::ProtocolError.new("peer URL has no host")
+port = uri.port || raise Matter::ProtocolError.new("peer URL has no port")
+sps = File.read(File.join(sample_dir, "sps.bin")).to_slice.dup
+pps = File.read(File.join(sample_dir, "pps.bin")).to_slice.dup
+frames = (0...HOST_FRAME_COUNT).map do |index|
+  File.read(File.join(sample_dir, "frame_#{index}.bin")).to_slice.dup
+end
+muxer = Matter::Media::CmafH264Muxer.new(64_u16, 64_u16, sps, pps)
+initialization = muxer.initialization_segment
+samples = frames.map { |nal| Matter::Media::CmafH264Muxer::Sample.new(HOST_SAMPLE_DURATION, [nal]) }
+segment = muxer.media_segment(HOST_SEGMENT_NUMBER, 0_u64, samples)
+codec = "avc1.#{sps[1, 3].hexstring.upcase}"
+manifest = Matter::Media::CmafDashManifest.new("camera1", codec, 128_000_u32,
+  64_u16, 64_u16, HOST_SEGMENT_NUMBER, [1000_u16]).render.to_slice
+
+certificates = TlsCert.new
+certificates.request_is_case_session = true
+certificates.request_fabric_index = HOST_FABRIC_INDEX
+certificates.fabric_installed = ->(fabric : UInt8) { fabric == HOST_FABRIC_INDEX }
+tls = TlsClient.new
+tls.request_is_case_session = true
+tls.request_fabric_index = HOST_FABRIC_INDEX
+tls.fabric_installed = ->(fabric : UInt8) { fabric == HOST_FABRIC_INDEX }
+tls.certificate_management = certificates
+root_der = OpenSSL::X509::Certificate.from_pem(File.read(ca_file)).to_der
+root = certificates.provision_root_certificate(TlsCert::Tlv::ProvisionRootCertificateRequest.new(root_der, nil))
+  .as(TlsCert::Tlv::ProvisionRootCertificateResponse)
+endpoint = tls.provision_endpoint(TlsClient::Tlv::ProvisionEndpointRequest.new(host.to_slice, port.to_u16,
+  root.caid, nil, nil)).as(TlsClient::Tlv::ProvisionEndpointResponse)
+
+push = PushAv.new
+push.request_is_case_session = true
+push.request_fabric_index = HOST_FABRIC_INDEX
+push.fabric_installed = ->(fabric : UInt8) { fabric == HOST_FABRIC_INDEX }
+push.tls_endpoint_exists = ->(fabric : UInt8, id : UInt16) do
+  fabric == HOST_FABRIC_INDEX && id == endpoint.endpoint_id
+end
+push.video_stream_exists = ->(id : UInt16) { id == HOST_VIDEO_STREAM }
+push.on_status_change = ->(_fabric : UInt8, _id : UInt16, _status : PushAv::TransportStatus) { true }
+events = [] of Tuple(UInt32, UInt8?)
+push.on_event_emitted = ->(_endpoint : UInt16, _cluster : UInt32, event_id : UInt32, _priority : Matter::InteractionModel::EventPriority, _data : TLV::Any, fabric : UInt8?) do
+  events << {event_id, fabric}
+  nil
+end
+cmaf = PushAv::Tlv::CmafContainerOptions.new(PushAv::CmafInterface::Interface1, 1000_u16, 500_u16)
+trigger = PushAv::Tlv::TriggerOptions.new(PushAv::TriggerType::Command, max_pre_roll_len: 0_u16)
+options = PushAv::Tlv::TransportOptions.new(PushAv::StreamUsage::Recording, endpoint.endpoint_id,
+  url, trigger, PushAv::IngestMethod::CmafIngest,
+  PushAv::Tlv::ContainerOptions.new(PushAv::ContainerFormat::Cmaf, cmaf),
+  video_streams: [PushAv::Tlv::VideoStream.new("camera1", HOST_VIDEO_STREAM)])
+allocation = push.allocate_push_transport(PushAv::Tlv::AllocateRequest.new(options))
+  .as(PushAv::Tlv::AllocateResponse)
+connection = allocation.transport_configuration.connection_id
+raise Matter::ProtocolError.new("other fabric saw Push AV allocation") if push.transport_configuration_for_host(2_u8, connection)
+activation = push.set_transport_status(PushAv::Tlv::SetStatusRequest.new(connection, PushAv::TransportStatus::Active))
+raise Matter::ProtocolError.new("Push AV activation failed") unless activation.success?
+
+push.on_manual_trigger = ->(fabric : UInt8, id : UInt16, reason : PushAv::ActivationReason, _control : PushAv::Tlv::MotionTimeControl?, _metadata : Bytes?) do
+  entry = push.transport_configuration_for_host(fabric, id) ||
+          raise Matter::ProtocolError.new("host could not find its Push AV allocation")
+  allocated = entry.transport_options || raise Matter::ProtocolError.new("Push AV allocation lost options")
+  name = allocated.video_streams.try(&.first?.try(&.name)) ||
+         raise Matter::ProtocolError.new("Push AV allocation has no video stream")
+  context = tls.client_context_for_host(fabric, allocated.tls_endpoint_id, allocated.url) ||
+            raise Matter::ProtocolError.new("Push AV TLS context missing")
+  publisher = Matter::Media::CmafIngestPublisher.new(allocated.url, HOST_SESSION_NUMBER, context)
+  begin
+    publisher.publish_manifest(manifest)
+    publisher.publish_initialization(name, initialization)
+    raise Matter::ProtocolError.new("Push AV Begin was rejected") unless push.report_transport_begin(fabric, id, reason, HOST_SESSION_NUMBER)
+    publisher.publish_segment(name, HOST_SEGMENT_NUMBER, segment)
+    raise Matter::ProtocolError.new("Push AV End was rejected") unless push.report_transport_end(fabric, id, HOST_SESSION_NUMBER)
+  ensure
+    publisher.close
+  end
+  true
+end
+
+control = PushAv::Tlv::MotionTimeControl.new(1_u16, 1_u16, 5_u32, 1_u16)
+status = push.manually_trigger_transport(PushAv::Tlv::ManualTriggerRequest.new(connection,
+  PushAv::ActivationReason::UserInitiated, control))
+raise Matter::ProtocolError.new("Push AV manual trigger failed") unless status.success?
+expected_events = [
+  {PushAv::EVENT_PUSH_TRANSPORT_BEGIN, HOST_FABRIC_INDEX},
+  {PushAv::EVENT_PUSH_TRANSPORT_END, HOST_FABRIC_INDEX},
+]
+raise Matter::ProtocolError.new("Push AV event sequence mismatch") unless events == expected_events
+puts "Crystal Push AV uploaded H.264 CMAF media to the independent HTTPS peer"
