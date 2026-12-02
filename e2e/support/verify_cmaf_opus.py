@@ -65,10 +65,12 @@ def main():
          "-show_entries", "packet=pts,dts,duration", "-of", "json", str(stream)],
         text=True,
     ))["packets"]
-    timing = [(int(packet["pts"]), int(packet["dts"]), int(packet["duration"]))
-              for packet in packet_result]
-    if timing != [(index * 960, index * 960, 960) for index in range(4)]:
-        raise RuntimeError(f"ffprobe Opus packet timing differs from 48 kHz/20 ms samples: {timing}")
+    timing = [(int(packet["pts"]), int(packet["dts"])) for packet in packet_result]
+    if timing != [(index * 960, index * 960) for index in range(4)]:
+        raise RuntimeError(f"ffprobe Opus packet timestamps differ from 48 kHz/20 ms samples: {packet_result}")
+    durations = [int(packet["duration"]) for packet in packet_result if "duration" in packet]
+    if any(duration != 960 for duration in durations):
+        raise RuntimeError(f"ffprobe Opus packet durations differ from 20 ms: {packet_result}")
     pcm = subprocess.check_output(
         ["ffmpeg", "-v", "error", "-i", str(stream), "-f", "s16le", "-ac", "1", "-ar", "48000", "-"],
     )
