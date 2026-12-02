@@ -70,11 +70,12 @@ host-encoded Opus. It accepts mono or stereo mapping-family-zero `OpusHead`,
 preserves pre-skip and output gain in `dOps`, and uses a 48 kHz media timescale.
 Require `matter/media/cmaf_opus_muxer` explicitly. The independent GitHub lane
 generates an Opus tone and verifies that FFprobe parses and FFmpeg decodes the
-fragmented MP4. Multi-packet fragments, combined audio/video media, capture,
-and Opus encoding remain host work.
-For a single H.264 track, `Matter::Media::CmafDashManifest` can render a static
-DASH MPD from the codec profile, dimensions, bandwidth, first segment number,
-and actual segment durations. Require `matter/media/cmaf_dash_manifest`
+fragmented MP4. Multi-packet fragments, capture, and Opus encoding remain
+host work.
+`Matter::Media::CmafDashManifest` can render a static DASH MPD for one H.264
+track and an optional Opus track. The host supplies each track's actual segment
+durations; audio and video must cover the same presentation interval. Require
+`matter/media/cmaf_dash_manifest`
 explicitly. Its relative initialization and media paths match the publisher's
 SDK-style PUT paths; the independent HTTPS peer parses the MPD and checks that
 the referenced objects arrived. The host supplies encoded media and any
@@ -89,7 +90,7 @@ the selected fabric root into the verification store and adds the optional
 client certificate and its key in memory. The private key is never returned to
 the host or written to a temporary file. The publisher uses the SDK camera
 app's `session_<number>/index.mpd`, `<track>/<track>.init`, and
-`<track>/segment_<number>.m4s` PUT paths and content types. The caller must
+`<track>/segment_<number>.m4s` PUT paths and video or audio content types. The caller must
 only report Begin after media starts and End after the final upload. The host
 still owns capture, encoding, broader CMAF muxing, TLS provisioning policy, retries,
 and cluster lifecycle wiring; the configuration-only example does not upload.
@@ -101,6 +102,11 @@ real encoded H.264 access units to produce a Crystal CMAF initialization and
 three-sample media segment, uploads them with a Crystal DASH manifest through
 the provisioned TLS context, then has FFprobe and FFmpeg verify the I/P/P
 picture types, timestamps, and three changing decoded frames at the peer.
+The combined-track GitHub lane additionally uploads one second of H.264 and
+fifty sequential 20 ms Opus segments in the same fabric-scoped session. Its
+independent peer checks both MPD AdaptationSets and all referenced objects,
+then FFprobe and FFmpeg parse and decode both tracks. This proves host-supplied
+media delivery, not live capture or encoding.
 Capture, encoding, continuous fragmentation and full CMAF Ingest conformance
 remain outside this test.
 Only one reported CMAF session can be active per connection. Repeated Begin,
