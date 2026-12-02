@@ -36,7 +36,7 @@ class Receiver(BaseHTTPRequestHandler):
             try:
                 root = ET.fromstring(bytes.fromhex(entry["body"]))
                 template = root.find(".//dash:SegmentTemplate", namespace)
-                timeline = root.findall(".//dash:SegmentTimeline/dash:S", namespace)
+                timeline = template.findall("dash:SegmentTimeline/dash:S", namespace) if template is not None else []
                 representation = root.find(".//dash:Representation", namespace)
                 if (root.tag != "{urn:mpeg:dash:schema:mpd:2011}MPD"
                         or root.get("type") != "static" or template is None
