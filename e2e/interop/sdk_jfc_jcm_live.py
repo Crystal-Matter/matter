@@ -283,6 +283,10 @@ def run(args):
             raise RuntimeError("Crystal B did not switch AdministratorFabricIndex to A fabric")
         if committed.get("inspected_fabric_count") != 2:
             raise RuntimeError("Crystal B did not retain both fabrics after Joint Commissioning")
+        registered_anchor = inspect_identity(a_command)
+        registered_admins = registered_anchor.get("inspected_datastore_admin_entries")
+        if registered_admins is None or len(registered_admins) != 2:
+            raise RuntimeError("Crystal A did not durably register the joining Administrator")
 
         # A successful wire response is not sufficient evidence that the new
         # Administrator fabric survived a process interruption. Keep the SDK
@@ -300,10 +304,27 @@ def run(args):
                       "inspected_node_id"):
             if recovered.get(field) != committed.get(field):
                 raise RuntimeError(f"Crystal B changed {field} across committed restart")
+
+        # B's joined identity also depends on A's committed registration.
+        # Restart A from its file backend while the independent JFC stays up,
+        # then require the exact Administrator entries and Anchor identity.
+        a.close()
+        processes.remove(a)
+        a = ManagedProcess("crystal-a-registered-restart", [str(args.jfa), "--no-interactive"],
+                           a_state, logs, a_env)
+        processes.append(a)
+        a.expect(r"Starting in Operational Mode", 60)
+        a.start_background_drain()
+        recovered_anchor = inspect_identity(a_command)
+        for field in ("inspected_fabric_count", "inspected_administrator_fabric_index",
+                      "inspected_root_public_key", "inspected_node_id",
+                      "inspected_datastore_admin_entries"):
+            if recovered_anchor.get(field) != registered_anchor.get(field):
+                raise RuntimeError(f"Crystal A changed {field} across registered restart")
         fabric_read = jfc.command("operationalcredentials read fabrics 11 0")
         jfc.expect(r"Fabrics:\s*[1-9]\d*\s+entries", 90, fabric_read)
         jfc.expect(JFC_PROMPT_PATTERN, 30, fabric_read)
-        print("PASS: committed cross-ICAC survived B restart and SDK JFC CASE remained usable", flush=True)
+        print("PASS: B's cross-ICAC and A's registration survived both restarts; SDK JFC CASE remained usable", flush=True)
 
         # The original SDK JFC still has a usable CASE session on B's bootstrap
         # fabric. After JCM, only the joined Administrator fabric may control
