@@ -7,6 +7,12 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Joint Fabric JCM recovery coverage
+
+- Extend the pinned SDK JFC interoperability lane to restart the Crystal
+  Anchor after registering the joining Administrator, compare its durable
+  Administrator entries and identity, and retain the SDK JFC CASE read.
+
 ### Push AV CMAF connection recovery
 
 - Reconnect after a CMAF PUT I/O failure, resend the affected track header and

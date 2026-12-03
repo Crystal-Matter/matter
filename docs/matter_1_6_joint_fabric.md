@@ -771,7 +771,9 @@ branch, which was subsequently merged as PR #112.
 with the official v1.6 JFC, verifies its SDK-held Anchor ICAC CSR, then has a
 Crystal A Anchor complete JCM and validate the cross-signed ICAC and Datastore
 registration. It then restarts B before re-reading both fabrics, the committed
-cross-ICAC, and AdministratorFabricIndex, and has the still-running SDK JFC
+cross-ICAC, and AdministratorFabricIndex. It also restarts A and compares its
+fabric identity and exact durable Administrator entries with the committed
+pre-restart state before the still-running SDK JFC can
 read B's Fabrics over its original CASE fabric. The SDK JFC then attempts to
 open a new Joint Commissioning window on that bootstrap fabric; the fixture
 requires `UnsupportedAccess` after B's AdministratorFabricIndex has switched
