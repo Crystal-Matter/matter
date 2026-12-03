@@ -20,6 +20,8 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Mux a host-encoded mono or stereo Opus packet into a single-track CMAF
   initialization segment and movie-relative fragmented MP4 media segment.
   Capture and Opus encoding remain host responsibilities.
+- Mux multiple Opus packets with individual 48 kHz durations into one media
+  fragment while retaining the single-packet API.
 
 ### Pure Crystal H.264 CMAF fragments
 
