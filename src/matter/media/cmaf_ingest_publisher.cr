@@ -24,6 +24,7 @@ module Matter
 
       @client : HTTP::Client
       @base_path : String
+      @initializations = {} of String => Tuple(String, Bytes)
 
       def initialize(base_url : String, @session_number : UInt64,
                      tls : OpenSSL::SSL::Context::Client)
@@ -38,10 +39,10 @@ module Matter
           raise ArgumentError.new("CMAF publishing point must be an HTTPS base URL ending in /")
         end
         @base_path = uri.path
-        @client = HTTP::Client.new(host, uri.port || 443, tls: tls)
-        @client.connect_timeout = 10
-        @client.read_timeout = 30
-        @client.write_timeout = 30
+        @host = host
+        @port = uri.port || 443
+        @tls = tls
+        @client = new_client
       end
 
       def close : Nil
@@ -55,14 +56,18 @@ module Matter
       def publish_initialization(track : String, data : Bytes, kind : TrackKind = TrackKind::Video) : Nil
         name = encoded_track(track)
         content_type = kind.audio? ? AUDIO_INITIALIZATION_CONTENT_TYPE : INITIALIZATION_CONTENT_TYPE
-        upload("#{name}/#{name}#{INITIALIZATION_SUFFIX}", content_type, data)
+        suffix = "#{name}/#{name}#{INITIALIZATION_SUFFIX}"
+        @initializations.delete(name)
+        upload(suffix, content_type, data)
+        @initializations[name] = {content_type, data.dup}
       end
 
       def publish_segment(track : String, sequence : UInt32, data : Bytes, kind : TrackKind = TrackKind::Video) : Nil
         raise ArgumentError.new("CMAF segment sequence must be positive") if sequence.zero?
         name = encoded_track(track)
         content_type = kind.audio? ? AUDIO_SEGMENT_CONTENT_TYPE : SEGMENT_CONTENT_TYPE
-        upload("#{name}/#{SEGMENT_PREFIX}#{sequence.to_s.rjust(4, '0')}#{SEGMENT_SUFFIX}", content_type, data)
+        suffix = "#{name}/#{SEGMENT_PREFIX}#{sequence.to_s.rjust(4, '0')}#{SEGMENT_SUFFIX}"
+        upload(suffix, content_type, data, recovery_header: name)
       end
 
       private def encoded_track(track : String) : String
@@ -72,13 +77,42 @@ module Matter
         URI.encode_path_segment(track)
       end
 
-      private def upload(suffix : String, content_type : String, data : Bytes) : Nil
+      private def new_client : HTTP::Client
+        client = HTTP::Client.new(@host, @port, tls: @tls)
+        client.connect_timeout = 10
+        client.read_timeout = 30
+        client.write_timeout = 30
+        client
+      end
+
+      private def upload(suffix : String, content_type : String, data : Bytes,
+                         recovery_header : String? = nil) : Nil
         path = "#{@base_path}session_#{@session_number}/#{suffix}"
+        begin
+          put(path, content_type, data)
+        rescue ex : IO::Error
+          # A response can be lost after the peer accepted the segment. Repeat
+          # the same PUT only after opening a new connection and re-sending the
+          # track's CMAF header, as required by Interface-1 recovery.
+          @client.close
+          @client = new_client
+          if recovery_header
+            header = @initializations[recovery_header]?
+            raise TransportError.new("CMAF ingest cannot recover #{path} without its initialization") unless header
+            header_type, header_data = header
+            header_path = "#{@base_path}session_#{@session_number}/#{recovery_header}/#{recovery_header}#{INITIALIZATION_SUFFIX}"
+            put(header_path, header_type, header_data)
+          end
+          put(path, content_type, data)
+        end
+      rescue ex : IO::Error | OpenSSL::Error
+        raise TransportError.new("CMAF ingest upload failed for #{path}: #{ex.message}", cause: ex)
+      end
+
+      private def put(path : String, content_type : String, data : Bytes) : Nil
         response = @client.exec("PUT", path, HTTP::Headers{"Content-Type" => content_type}, data)
         return if response.status_code.in?(200..299)
         raise TransportError.new("CMAF ingest rejected #{path} with HTTP #{response.status_code}")
-      rescue ex : IO::Error | OpenSSL::Error
-        raise TransportError.new("CMAF ingest upload failed for #{path}: #{ex.message}", cause: ex)
       end
     end
   end
