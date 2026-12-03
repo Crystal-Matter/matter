@@ -65,21 +65,20 @@ dimensions and timestamps, and correctly grouped access units. Its independent
 GitHub lane generates H.264 test samples and uses FFprobe and FFmpeg to verify
 frame timestamps and decode the resulting fragmented MP4.
 `Matter::Media::CmafOpusMuxer` can write a separate single-track Opus
-initialization segment and independently addressed one-packet fragment from
-host-encoded Opus. It accepts mono or stereo mapping-family-zero `OpusHead`,
+initialization segment and a fragment with one or more individually timed
+host-encoded Opus packets. It accepts mono or stereo mapping-family-zero `OpusHead`,
 preserves pre-skip and output gain in `dOps`, and uses a 48 kHz media timescale.
 Require `matter/media/cmaf_opus_muxer` explicitly. The independent GitHub lane
-generates an Opus tone and verifies that FFprobe parses and FFmpeg decodes the
-fragmented MP4. Multi-packet fragments, capture, and Opus encoding remain
-host work.
+generates an Opus tone and verifies packet timestamps with FFprobe and audible
+PCM decode with FFmpeg. Capture and Opus encoding remain host work.
 `Matter::Media::CmafDashManifest` can render a static DASH MPD for one H.264
 track and an optional Opus track. The host supplies each track's actual segment
 durations; audio and video must cover the same presentation interval. Require
-`matter/media/cmaf_dash_manifest`
-explicitly. Its relative initialization and media paths match the publisher's
+`matter/media/cmaf_dash_manifest` explicitly. Its relative initialization and
+media paths match the publisher's
 SDK-style PUT paths; the independent HTTPS peer parses the MPD and checks that
-the referenced objects arrived. The host supplies encoded media and any
-other fragment forms beyond the current H.264 path.
+the referenced objects arrived. The host supplies encoded media and segment
+timing for both tracks.
 Require `matter/media/cmaf_ingest_publisher` explicitly, then pass the allocated
 publishing-point URL, session number, and an OpenSSL client context. Trusted
 host code can obtain that context from the root TLS Client Management cluster
@@ -90,7 +89,8 @@ the selected fabric root into the verification store and adds the optional
 client certificate and its key in memory. The private key is never returned to
 the host or written to a temporary file. The publisher uses the SDK camera
 app's `session_<number>/index.mpd`, `<track>/<track>.init`, and
-`<track>/segment_<number>.m4s` PUT paths and video or audio content types. The caller must
+`<track>/segment_<number>.m4s` PUT paths and video or audio content types. The
+caller must
 only report Begin after media starts and End after the final upload. The host
 still owns capture, encoding, broader CMAF muxing, TLS provisioning policy, retries,
 and cluster lifecycle wiring; the configuration-only example does not upload.
