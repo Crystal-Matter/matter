@@ -24,6 +24,9 @@ module Matter
 
       @client : HTTP::Client
       @base_path : String
+      @host : String
+      @port : Int32
+      @tls : OpenSSL::SSL::Context::Client
       @initializations = {} of String => Tuple(String, Bytes)
 
       def initialize(base_url : String, @session_number : UInt64,
