@@ -90,10 +90,14 @@ client certificate and its key in memory. The private key is never returned to
 the host or written to a temporary file. The publisher uses the SDK camera
 app's `session_<number>/index.mpd`, `<track>/<track>.init`, and
 `<track>/segment_<number>.m4s` PUT paths and video or audio content types. The
-caller must
-only report Begin after media starts and End after the final upload. The host
-still owns capture, encoding, broader CMAF muxing, TLS provisioning policy, retries,
-and cluster lifecycle wiring; the configuration-only example does not upload.
+caller must only report Begin after media starts and End after the final upload.
+The publisher opens a fresh TLS connection after a TCP I/O failure, reuploads the
+last successful initialization for the affected track, and retries the exact
+failed PUT once. It does not retry HTTP rejection or TLS validation errors; a
+second failure is returned to the host. The publisher retains initialization
+bytes in memory for this purpose. The host still owns capture, encoding,
+broader CMAF muxing, TLS provisioning policy, longer outage recovery and
+cluster lifecycle wiring; the configuration-only example does not upload.
 The independent HTTPS peer GitHub lane verifies actual bytes, paths, and
 content types from this adapter. It also allocates and activates a Push AV
 connection, manually triggers a host upload using the detached configuration,
@@ -107,6 +111,9 @@ fifty sequential 20 ms Opus segments in the same fabric-scoped session. Its
 independent peer checks both MPD AdaptationSets and all referenced objects,
 then FFprobe and FFmpeg parse and decode both tracks. This proves host-supplied
 media delivery, not live capture or encoding.
+An independent HTTPS peer drops the first segment response after accepting its
+bytes. The GitHub lane verifies a fresh connection receives the track
+initialization and identical segment path and bytes before publication succeeds.
 Capture, encoding, continuous fragmentation and full CMAF Ingest conformance
 remain outside this test.
 Only one reported CMAF session can be active per connection. Repeated Begin,

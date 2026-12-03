@@ -7,6 +7,12 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Push AV CMAF connection recovery
+
+- Reconnect after a CMAF PUT I/O failure, resend the affected track header and
+  retry the exact media segment once. An independent HTTPS peer verifies the
+  replay after dropping the first segment response.
+
 ### Push AV combined H.264 and Opus peer interoperability
 
 - Advertise a matched H.264 video and Opus audio session in one static DASH MPD,

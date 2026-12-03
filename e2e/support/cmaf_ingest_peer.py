@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import socket
 import ssl
 import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -10,6 +11,8 @@ from pathlib import Path
 
 class Receiver(BaseHTTPRequestHandler):
     received = []
+    disconnect_first_segment = False
+    disconnected = False
 
     def do_PUT(self):
         length = int(self.headers.get("Content-Length", "0"))
@@ -20,6 +23,11 @@ class Receiver(BaseHTTPRequestHandler):
         self.received.append(
             {"path": self.path, "content_type": self.headers.get("Content-Type"), "body": body.hex()}
         )
+        if self.disconnect_first_segment and not self.disconnected and self.path.endswith(".m4s"):
+            type(self).disconnected = True
+            self.connection.shutdown(socket.SHUT_RDWR)
+            self.connection.close()
+            return
         self.send_response(201)
         self.send_header("Content-Length", "0")
         self.end_headers()
@@ -68,7 +76,9 @@ if __name__ == "__main__":
     parser.add_argument("--certificate", required=True)
     parser.add_argument("--key", required=True)
     parser.add_argument("--port-file", required=True)
+    parser.add_argument("--disconnect-first-segment", action="store_true")
     arguments = parser.parse_args()
+    Receiver.disconnect_first_segment = arguments.disconnect_first_segment
     server = ThreadingHTTPServer(("127.0.0.1", 0), Receiver)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(arguments.certificate, arguments.key)
