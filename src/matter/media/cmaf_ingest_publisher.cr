@@ -93,7 +93,7 @@ module Matter
         path = "#{@base_path}session_#{@session_number}/#{suffix}"
         begin
           put(path, content_type, data)
-        rescue ex : IO::Error
+        rescue IO::Error
           # A response can be lost after the peer accepted the segment. Repeat
           # the same PUT only after opening a new connection and re-sending the
           # track's CMAF header, as required by Interface-1 recovery.
