@@ -7,13 +7,20 @@ module Matter
     # Uploads already-muxed CMAF Interface-1 data to a Push AV publishing point.
     # Capture, encoding, and fragment muxing belong to the host application.
     class CmafIngestPublisher
-      MANIFEST_NAME               = "index.mpd"
-      INITIALIZATION_SUFFIX       = ".init"
-      SEGMENT_PREFIX              = "segment_"
-      SEGMENT_SUFFIX              = ".m4s"
-      MANIFEST_CONTENT_TYPE       = "application/dash+xml"
-      INITIALIZATION_CONTENT_TYPE = "video/mp4"
-      SEGMENT_CONTENT_TYPE        = "video/iso.segment"
+      MANIFEST_NAME                     = "index.mpd"
+      INITIALIZATION_SUFFIX             = ".init"
+      SEGMENT_PREFIX                    = "segment_"
+      SEGMENT_SUFFIX                    = ".m4s"
+      MANIFEST_CONTENT_TYPE             = "application/dash+xml"
+      INITIALIZATION_CONTENT_TYPE       = "video/mp4"
+      SEGMENT_CONTENT_TYPE              = "video/iso.segment"
+      AUDIO_INITIALIZATION_CONTENT_TYPE = "audio/mp4"
+      AUDIO_SEGMENT_CONTENT_TYPE        = "audio/iso.segment"
+
+      enum TrackKind
+        Video
+        Audio
+      end
 
       @client : HTTP::Client
       @base_path : String
@@ -45,15 +52,17 @@ module Matter
         upload(MANIFEST_NAME, MANIFEST_CONTENT_TYPE, data)
       end
 
-      def publish_initialization(track : String, data : Bytes) : Nil
+      def publish_initialization(track : String, data : Bytes, kind : TrackKind = TrackKind::Video) : Nil
         name = encoded_track(track)
-        upload("#{name}/#{name}#{INITIALIZATION_SUFFIX}", INITIALIZATION_CONTENT_TYPE, data)
+        content_type = kind.audio? ? AUDIO_INITIALIZATION_CONTENT_TYPE : INITIALIZATION_CONTENT_TYPE
+        upload("#{name}/#{name}#{INITIALIZATION_SUFFIX}", content_type, data)
       end
 
-      def publish_segment(track : String, sequence : UInt32, data : Bytes) : Nil
+      def publish_segment(track : String, sequence : UInt32, data : Bytes, kind : TrackKind = TrackKind::Video) : Nil
         raise ArgumentError.new("CMAF segment sequence must be positive") if sequence.zero?
         name = encoded_track(track)
-        upload("#{name}/#{SEGMENT_PREFIX}#{sequence.to_s.rjust(4, '0')}#{SEGMENT_SUFFIX}", SEGMENT_CONTENT_TYPE, data)
+        content_type = kind.audio? ? AUDIO_SEGMENT_CONTENT_TYPE : SEGMENT_CONTENT_TYPE
+        upload("#{name}/#{SEGMENT_PREFIX}#{sequence.to_s.rjust(4, '0')}#{SEGMENT_SUFFIX}", content_type, data)
       end
 
       private def encoded_track(track : String) : String

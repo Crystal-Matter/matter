@@ -7,6 +7,13 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Push AV combined H.264 and Opus peer interoperability
+
+- Advertise a matched H.264 video and Opus audio session in one static DASH MPD,
+  and upload audio with audio-specific CMAF content types. GitHub E2E sends
+  both tracks through one fabric-scoped Push AV manual-trigger session to an
+  independent HTTPS peer, then FFprobe and FFmpeg decode the received tracks.
+
 ### Push AV H.264 peer interoperability
 
 - Compose the fabric-scoped Push AV allocation, provisioned TLS context,

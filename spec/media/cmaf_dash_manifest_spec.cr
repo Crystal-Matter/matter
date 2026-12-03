@@ -28,4 +28,33 @@ describe Matter::Media::CmafDashManifest do
       DashManifest.new("camera", "avc1.42E01E", 128_000_u32, 640_u16, 480_u16, UInt32::MAX, [1000_u16, 1000_u16])
     end
   end
+
+  it "advertises aligned video and Opus segments as distinct adaptation sets" do
+    audio_durations = Array.new(50, 20_u16)
+    audio = DashManifest::AudioTrack.new("mic 1", 32_000_u32, 1_u8, 1001_u32, audio_durations)
+    manifest = DashManifest.new("camera1", "avc1.42E01E", 128_000_u32,
+      64_u16, 64_u16, 1001_u32, [1000_u16], audio)
+    audio_durations[0] = 1_u16
+    xml = manifest.render
+    xml.includes?(%(<AdaptationSet id="0" contentType="video" mimeType="video/mp4")).should be_true
+    xml.includes?(%(<AdaptationSet id="1" contentType="audio" mimeType="audio/mp4")).should be_true
+    xml.includes?(%(Representation id="mic%201" codecs="opus" bandwidth="32000" audioSamplingRate="48000")).should be_true
+    xml.includes?(%(initialization="mic%201/mic%201.init")).should be_true
+    xml.includes?(%(media="mic%201/segment_$Number%04d$.m4s")).should be_true
+    xml.scan(/<S d="20"\/>/).size.should eq(50)
+    xml.includes?(%(mediaPresentationDuration="PT1.000S")).should be_true
+  end
+
+  it "rejects audio tracks with mismatched duration or the video track name" do
+    audio = DashManifest::AudioTrack.new("microphone", 32_000_u32, 1_u8, 1001_u32, [20_u16])
+    expect_raises(ArgumentError) do
+      DashManifest.new("camera1", "avc1.42E01E", 128_000_u32,
+        64_u16, 64_u16, 1001_u32, [1000_u16], audio)
+    end
+    same_name = DashManifest::AudioTrack.new("camera1", 32_000_u32, 1_u8, 1001_u32, [1000_u16])
+    expect_raises(ArgumentError) do
+      DashManifest.new("camera1", "avc1.42E01E", 128_000_u32,
+        64_u16, 64_u16, 1001_u32, [1000_u16], same_name)
+    end
+  end
 end
