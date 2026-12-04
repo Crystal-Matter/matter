@@ -1,6 +1,7 @@
 require "http/client"
 require "uri"
 require "../error"
+require "./cmaf_ingest_paths"
 
 module Matter
   module Media
@@ -8,9 +9,9 @@ module Matter
     # Capture, encoding, and fragment muxing belong to the host application.
     class CmafIngestPublisher
       MANIFEST_NAME                     = "index.mpd"
-      INITIALIZATION_SUFFIX             = ".init"
-      SEGMENT_PREFIX                    = "segment_"
-      SEGMENT_SUFFIX                    = ".m4s"
+      INITIALIZATION_SUFFIX             = CmafIngestPaths::INITIALIZATION_SUFFIX
+      SEGMENT_PREFIX                    = CmafIngestPaths::SEGMENT_PREFIX
+      SEGMENT_SUFFIX                    = CmafIngestPaths::SEGMENT_SUFFIX
       MANIFEST_CONTENT_TYPE             = "application/dash+xml"
       INITIALIZATION_CONTENT_TYPE       = "video/mp4"
       SEGMENT_CONTENT_TYPE              = "video/iso.segment"
@@ -30,7 +31,8 @@ module Matter
       @initializations = {} of String => Tuple(String, Bytes)
 
       def initialize(base_url : String, @session_number : UInt64,
-                     tls : OpenSSL::SSL::Context::Client)
+                     tls : OpenSSL::SSL::Context::Client,
+                     @naming : CmafIngestNaming = CmafIngestNaming::SdkCompatible)
         uri = begin
           URI.parse(base_url)
         rescue ex : URI::Error
@@ -59,7 +61,7 @@ module Matter
       def publish_initialization(track : String, data : Bytes, kind : TrackKind = TrackKind::Video) : Nil
         name = encoded_track(track)
         content_type = kind.audio? ? AUDIO_INITIALIZATION_CONTENT_TYPE : INITIALIZATION_CONTENT_TYPE
-        suffix = "#{name}/#{name}#{INITIALIZATION_SUFFIX}"
+        suffix = CmafIngestPaths.initialization_path(name, @naming)
         @initializations.delete(name)
         upload(suffix, content_type, data)
         @initializations[name] = {content_type, data.dup}
@@ -69,7 +71,7 @@ module Matter
         raise ArgumentError.new("CMAF segment sequence must be positive") if sequence.zero?
         name = encoded_track(track)
         content_type = kind.audio? ? AUDIO_SEGMENT_CONTENT_TYPE : SEGMENT_CONTENT_TYPE
-        suffix = "#{name}/#{SEGMENT_PREFIX}#{sequence.to_s.rjust(4, '0')}#{SEGMENT_SUFFIX}"
+        suffix = CmafIngestPaths.segment_path(name, sequence)
         upload(suffix, content_type, data, recovery_header: name)
       end
 
@@ -103,7 +105,7 @@ module Matter
             header = @initializations[recovery_header]?
             raise TransportError.new("CMAF ingest cannot recover #{path} without its initialization") unless header
             header_type, header_data = header
-            header_path = "#{@base_path}session_#{@session_number}/#{recovery_header}/#{recovery_header}#{INITIALIZATION_SUFFIX}"
+            header_path = "#{@base_path}session_#{@session_number}/#{CmafIngestPaths.initialization_path(recovery_header, @naming)}"
             put(header_path, header_type, header_data)
           end
           put(path, content_type, data)

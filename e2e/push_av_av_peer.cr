@@ -49,8 +49,9 @@ audio_segments = (0...AUDIO_PACKET_COUNT).map do |index|
 end
 audio_track = Matter::Media::CmafDashManifest::AudioTrack.new("microphone1", 32_000_u32,
   audio_muxer.channels, HOST_SEGMENT_NUMBER, Array.new(AUDIO_PACKET_COUNT, AUDIO_SEGMENT_MS))
+naming = ENV["PUSH_AV_CMAF_NAMING"]? == "dash-if-interface-1" ? Matter::Media::CmafIngestNaming::DashIfInterface1 : Matter::Media::CmafIngestNaming::SdkCompatible
 manifest = Matter::Media::CmafDashManifest.new("camera1", codec, 128_000_u32,
-  64_u16, 64_u16, HOST_SEGMENT_NUMBER, [1000_u16], audio_track).render.to_slice
+  64_u16, 64_u16, HOST_SEGMENT_NUMBER, [1000_u16], audio_track, naming).render.to_slice
 
 certificates = TlsCert.new
 certificates.request_is_case_session = true
@@ -106,7 +107,7 @@ push.on_manual_trigger = ->(fabric : UInt8, id : UInt16, reason : PushAv::Activa
                raise Matter::ProtocolError.new("Push AV allocation has no audio stream")
   context = tls.client_context_for_host(fabric, allocated.tls_endpoint_id, allocated.url) ||
             raise Matter::ProtocolError.new("Push AV TLS context missing")
-  publisher = Matter::Media::CmafIngestPublisher.new(allocated.url, HOST_SESSION_NUMBER, context)
+  publisher = Matter::Media::CmafIngestPublisher.new(allocated.url, HOST_SESSION_NUMBER, context, naming)
   begin
     publisher.publish_manifest(manifest)
     publisher.publish_initialization(name, initialization)

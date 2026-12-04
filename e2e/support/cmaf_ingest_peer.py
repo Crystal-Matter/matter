@@ -56,6 +56,9 @@ class Receiver(BaseHTTPRequestHandler):
                 initialization = template.get("initialization", "")
                 number = int(template.get("startNumber", "0"))
                 media = template.get("media", "").replace("$Number%04d$", f"{number:04d}")
+                representation_id = representation.get("id", "")
+                initialization = initialization.replace("$RepresentationID$", representation_id)
+                media = media.replace("$RepresentationID$", representation_id)
                 if not initialization or number != 1001 or not media:
                     raise ValueError("invalid CMAF segment template")
                 if f"{base}/{initialization}" not in paths or f"{base}/{media}" not in paths:

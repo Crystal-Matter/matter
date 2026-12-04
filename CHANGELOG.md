@@ -7,6 +7,13 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Push AV DASH-IF Interface-1 naming
+
+- Add opt-in shared `RepresentationID` SegmentTemplate naming for audio/video
+  CMAF ingest. Publisher initialization paths match MPD substitution; the
+  pinned SDK camera-app naming remains the default. An independent HTTPS peer
+  verifies MPD token rules, object paths, and both decoded tracks.
+
 ### Joint Fabric JCM recovery coverage
 
 - Extend the pinned SDK JFC interoperability lane to restart the Crystal

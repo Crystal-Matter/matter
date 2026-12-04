@@ -13,6 +13,7 @@ on:
       - 'src/matter/media/cmaf_dash_manifest.cr'
       - 'spec/media/cmaf_dash_manifest_spec.cr'
       - 'src/matter/media/cmaf_ingest_publisher.cr'
+      - 'src/matter/media/cmaf_ingest_paths.cr'
       - 'src/matter/cluster/push_av_stream_transport.cr'
       - 'src/matter/cluster/tls_certificate_management.cr'
       - 'src/matter/cluster/tls_client_management.cr'
