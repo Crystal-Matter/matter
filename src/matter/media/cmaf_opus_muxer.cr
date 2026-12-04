@@ -1,4 +1,5 @@
 require "io/memory"
+require "./cmaf_producer_reference_time"
 
 module Matter
   module Media
@@ -84,13 +85,13 @@ module Matter
 
       # Convenience overload for one Opus packet. Duration is in 48 kHz ticks.
       def media_segment(sequence : UInt32, decode_time : UInt64, duration : UInt32,
-                        packet : Bytes) : Bytes
-        media_segment(sequence, decode_time, [Sample.new(duration, packet)])
+                        packet : Bytes, *, reference_time : CmafProducerReferenceTime? = nil) : Bytes
+        media_segment(sequence, decode_time, [Sample.new(duration, packet)], reference_time: reference_time)
       end
 
       # Packets are written in decode order with one duration per sample.
       def media_segment(sequence : UInt32, decode_time : UInt64,
-                        samples : Array(Sample)) : Bytes
+                        samples : Array(Sample), *, reference_time : CmafProducerReferenceTime? = nil) : Bytes
         raise ArgumentError.new("CMAF fragment sequence must be positive") if sequence.zero?
         raise ArgumentError.new("CMAF fragment needs at least one sample") if samples.empty?
         raise ArgumentError.new("CMAF fragment has too many samples") if samples.size.to_u64 > UInt32::MAX.to_u64
@@ -113,6 +114,7 @@ module Matter
           write_u32(io, 0_u32)
           %w[cmfs iso6].each { |brand| io.write(brand.to_slice) }
         end
+        reference_time.write_to(output, TRACK_ID) if reference_time
         output.write(moof)
         write_box(output, "mdat") do |mdat|
           samples.each { |sample| mdat.write(sample.packet) }

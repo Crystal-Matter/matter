@@ -1,4 +1,5 @@
 require "io/memory"
+require "./cmaf_producer_reference_time"
 
 module Matter
   module Media
@@ -83,14 +84,14 @@ module Matter
       # Convenience overload for one independently decodable access unit.
       # NAL units omit Annex B start codes; the muxer writes AVCC prefixes.
       def media_segment(sequence : UInt32, decode_time : UInt64, duration : UInt32,
-                        nals : Array(Bytes)) : Bytes
-        media_segment(sequence, decode_time, [Sample.new(duration, nals)])
+                        nals : Array(Bytes), *, reference_time : CmafProducerReferenceTime? = nil) : Bytes
+        media_segment(sequence, decode_time, [Sample.new(duration, nals)], reference_time: reference_time)
       end
 
       # Each sample is one AVC access unit. The first sample must be an IDR;
       # later samples may be dependent pictures in the same CMAF fragment.
       def media_segment(sequence : UInt32, decode_time : UInt64,
-                        samples : Array(Sample)) : Bytes
+                        samples : Array(Sample), *, reference_time : CmafProducerReferenceTime? = nil) : Bytes
         raise ArgumentError.new("CMAF fragment sequence must be positive") if sequence.zero?
         raise ArgumentError.new("CMAF fragment needs at least one sample") if samples.empty?
         raise ArgumentError.new("CMAF fragment needs an IDR first sample") unless samples.first.nals.any? { |nal| nal_type(nal) == H264_IDR_NAL_TYPE }
@@ -123,6 +124,7 @@ module Matter
           write_u32(io, 0_u32)
           %w[cmfs iso6].each { |brand| io.write(brand.to_slice) }
         end
+        reference_time.write_to(output, TRACK_ID) if reference_time
         output.write(moof)
         write_box(output, "mdat", &.write(payload))
         output.to_slice.dup

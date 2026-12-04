@@ -6,9 +6,11 @@ on:
     paths:
       - '.github/workflows/push-av-opus-cmaf.yml'
       - 'src/matter/media/cmaf_opus_muxer.cr'
+      - 'src/matter/media/cmaf_producer_reference_time.cr'
       - 'spec/media/cmaf_opus_muxer_spec.cr'
       - 'e2e/cmaf_opus_fragment.cr'
       - 'e2e/support/verify_cmaf_opus.py'
+      - 'e2e/support/verify_cmaf_prft.py'
 
 jobs:
   independent-opus-decode:

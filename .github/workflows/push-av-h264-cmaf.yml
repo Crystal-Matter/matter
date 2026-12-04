@@ -6,9 +6,11 @@ on:
     paths:
       - '.github/workflows/push-av-h264-cmaf.yml'
       - 'src/matter/media/cmaf_h264_muxer.cr'
+      - 'src/matter/media/cmaf_producer_reference_time.cr'
       - 'spec/media/cmaf_h264_muxer_spec.cr'
       - 'e2e/cmaf_h264_fragment.cr'
       - 'e2e/support/verify_cmaf_h264.py'
+      - 'e2e/support/verify_cmaf_prft.py'
 
 jobs:
   independent-cmaf-decode:

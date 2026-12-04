@@ -71,6 +71,16 @@ preserves pre-skip and output gain in `dOps`, and uses a 48 kHz media timescale.
 Require `matter/media/cmaf_opus_muxer` explicitly. The independent GitHub lane
 generates an Opus tone and verifies packet timestamps with FFprobe and audible
 PCM decode with FFmpeg. Capture and Opus encoding remain host work.
+For DASH-IF CMAF Ingest Interface-1 media, pass an explicit
+`Matter::Media::CmafProducerReferenceTime` as `reference_time:` on every H.264
+and Opus `media_segment`. Its `ntp_timestamp` is the NTP 1900-epoch 32.32
+wall-clock value and `media_time` is in that track's timescale (90 kHz video or
+48 kHz Opus). The muxers write a version-1 `prft` before `moof`, as required
+for each audio/video segment by Ingest 1.2 section 6.2(21). The host supplies
+the synchronized clock-to-media mapping; the muxers do not guess wall time.
+Calls without `reference_time:` retain the previous segment bytes for existing
+host integrations and do not satisfy that Interface-1 requirement. Independent
+GitHub FFprobe/FFmpeg lanes verify the exact box fields and decode the media.
 `Matter::Media::CmafDashManifest` can render a static DASH MPD for one H.264
 track and an optional Opus track. The host supplies each track's actual segment
 durations; audio and video must cover the same presentation interval. Require
