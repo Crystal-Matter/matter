@@ -29,6 +29,7 @@ module Matter
       @port : Int32
       @tls : OpenSSL::SSL::Context::Client
       @initializations = {} of String => Tuple(String, Bytes)
+      @session_started = false
 
       def initialize(base_url : String, @session_number : UInt64,
                      tls : OpenSSL::SSL::Context::Client,
@@ -54,11 +55,25 @@ module Matter
         @client.close
       end
 
+      # DASH-IF Ingest Interface-1 §6.2(1): send an empty first request to the
+      # publishing point before the MPD and track headers. The SDK-compatible
+      # default does not require this call.
+      def start_interface1_session : Nil
+        return if @session_started
+        path = @base_path
+        put(path, nil, Bytes.new(0))
+        @session_started = true
+      rescue ex : IO::Error | OpenSSL::Error
+        raise TransportError.new("CMAF ingest session probe failed for #{path}: #{ex.message}", cause: ex)
+      end
+
       def publish_manifest(data : Bytes) : Nil
+        ensure_interface1_started
         upload(MANIFEST_NAME, MANIFEST_CONTENT_TYPE, data)
       end
 
       def publish_initialization(track : String, data : Bytes, kind : TrackKind = TrackKind::Video) : Nil
+        ensure_interface1_started
         name = encoded_track(track)
         content_type = kind.audio? ? AUDIO_INITIALIZATION_CONTENT_TYPE : INITIALIZATION_CONTENT_TYPE
         suffix = CmafIngestPaths.initialization_path(name, @naming)
@@ -68,6 +83,7 @@ module Matter
       end
 
       def publish_segment(track : String, sequence : UInt32, data : Bytes, kind : TrackKind = TrackKind::Video) : Nil
+        ensure_interface1_started
         raise ArgumentError.new("CMAF segment sequence must be positive") if sequence.zero?
         name = encoded_track(track)
         content_type = kind.audio? ? AUDIO_SEGMENT_CONTENT_TYPE : SEGMENT_CONTENT_TYPE
@@ -80,6 +96,12 @@ module Matter
           raise ArgumentError.new("CMAF track name must be 1 to 16 bytes and cannot be a path parent")
         end
         URI.encode_path_segment(track)
+      end
+
+      private def ensure_interface1_started : Nil
+        if @naming == CmafIngestNaming::DashIfInterface1 && !@session_started
+          raise ArgumentError.new("DASH-IF Interface-1 session must start before CMAF objects are uploaded")
+        end
       end
 
       private def new_client : HTTP::Client
@@ -114,8 +136,10 @@ module Matter
         raise TransportError.new("CMAF ingest upload failed for #{path}: #{ex.message}", cause: ex)
       end
 
-      private def put(path : String, content_type : String, data : Bytes) : Nil
-        response = @client.exec("PUT", path, HTTP::Headers{"Content-Type" => content_type}, data)
+      private def put(path : String, content_type : String?, data : Bytes) : Nil
+        headers = HTTP::Headers.new
+        headers["Content-Type"] = content_type if content_type
+        response = @client.exec("PUT", path, headers, data)
         return if response.status_code.in?(200..299)
         raise TransportError.new("CMAF ingest rejected #{path} with HTTP #{response.status_code}")
       end

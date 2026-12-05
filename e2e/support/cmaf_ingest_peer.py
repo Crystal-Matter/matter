@@ -13,10 +13,12 @@ class Receiver(BaseHTTPRequestHandler):
     received = []
     disconnect_first_segment = False
     disconnected = False
+    allow_empty_probe = False
 
     def do_PUT(self):
         length = int(self.headers.get("Content-Length", "0"))
-        if not 0 < length <= 1024 * 1024:
+        is_probe = self.allow_empty_probe and self.path == "/publishing/" and length == 0
+        if not is_probe and not 0 < length <= 1024 * 1024:
             self.send_error(413)
             return
         body = self.rfile.read(length)
@@ -80,8 +82,10 @@ if __name__ == "__main__":
     parser.add_argument("--key", required=True)
     parser.add_argument("--port-file", required=True)
     parser.add_argument("--disconnect-first-segment", action="store_true")
+    parser.add_argument("--allow-empty-probe", action="store_true")
     arguments = parser.parse_args()
     Receiver.disconnect_first_segment = arguments.disconnect_first_segment
+    Receiver.allow_empty_probe = arguments.allow_empty_probe
     server = ThreadingHTTPServer(("127.0.0.1", 0), Receiver)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(arguments.certificate, arguments.key)

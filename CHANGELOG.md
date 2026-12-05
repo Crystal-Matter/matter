@@ -7,6 +7,12 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Push AV Interface-1 session probe
+
+- Add an explicit empty first PUT to the publishing point for opt-in Interface-1
+  sessions, before the MPD and track headers. The independent HTTPS peer checks
+  upload order; the SDK-compatible default flow remains unchanged.
+
 ### Push AV DASH-IF Interface-1 naming
 
 - Add opt-in shared `RepresentationID` SegmentTemplate naming for audio/video

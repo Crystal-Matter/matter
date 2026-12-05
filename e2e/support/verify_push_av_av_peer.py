@@ -99,6 +99,8 @@ def verify_uploaded_media(received, directory, interface_1_naming=False):
         f"{base}camera1/segment_1001.m4s": "video/iso.segment",
         f"{base}microphone1/{audio_initialization}": "audio/mp4",
     }
+    if interface_1_naming:
+        expected_types["/publishing/"] = None
     for number in range(AUDIO_SEGMENT_NUMBER, AUDIO_SEGMENT_NUMBER + AUDIO_PACKET_COUNT):
         expected_types[f"{base}microphone1/segment_{number:04d}.m4s"] = "audio/iso.segment"
     if len(received) != len(expected_types):
@@ -109,6 +111,12 @@ def verify_uploaded_media(received, directory, interface_1_naming=False):
     for path, content_type in expected_types.items():
         if objects[path]["content_type"] != content_type:
             raise RuntimeError(f"wrong content type for {path}")
+    if interface_1_naming:
+        first_paths = [entry["path"] for entry in received[:4]]
+        expected_first_paths = ["/publishing/", f"{base}index.mpd",
+                                f"{base}camera1/header.init", f"{base}microphone1/header.init"]
+        if first_paths != expected_first_paths or received[0]["body"] != "":
+            raise RuntimeError(f"Interface-1 probe/MPD/track-header order is wrong: {first_paths}")
     import xml.etree.ElementTree as ET
     root = ET.fromstring(bytes.fromhex(objects[f"{base}index.mpd"]["body"]))
     ns = {"dash": "urn:mpeg:dash:schema:mpd:2011"}
@@ -219,9 +227,12 @@ def main():
     port_file = directory / "peer-port"
     peer_log = directory / "peer.log"
     with peer_log.open("wb") as output:
+        peer_command = ["python3", "e2e/support/cmaf_ingest_peer.py", "--certificate", str(certificate),
+                        "--key", str(key), "--port-file", str(port_file)]
+        if args.interface_1_naming:
+            peer_command.append("--allow-empty-probe")
         peer = subprocess.Popen(
-            ["python3", "e2e/support/cmaf_ingest_peer.py", "--certificate", str(certificate),
-             "--key", str(key), "--port-file", str(port_file)],
+            peer_command,
             stdout=output, stderr=subprocess.STDOUT,
         )
         try:

@@ -110,6 +110,16 @@ identical `initialization="$RepresentationID$/header.init"` and
 The publisher sends `<track>/header.init` and the matching media objects. The
 SDK-compatible default remains available for peers using its literal init paths;
 the Interface-1 mode is verified by a separate independent HTTPS peer lane.
+With Interface-1 naming, call `publisher.start_interface1_session` before
+publishing the MPD or any track header. It sends an empty PUT to the allocated
+publishing-point URL, satisfying the first-request probe in DASH-IF Ingest 1.2
+§6.2(1). The adapter rejects media uploads before a successful probe in this
+mode. Then publish the MPD and one CMAF header per track before media segments,
+as in §6.2(2). The independent peer checks this order. The SDK-compatible
+default keeps its existing MPD-first upload flow. The MPD remains at
+`session_<number>/index.mpd` for SDK compatibility; the §6.2(2) recommendation
+to place it directly at the publishing point plus filename and other Interface-1
+requirements still need separate conformance work.
 The publisher opens a fresh TLS connection after a TCP I/O failure, reuploads the
 last successful initialization for the affected track, and retries the exact
 failed PUT once. It does not retry HTTP rejection or TLS validation errors; a
