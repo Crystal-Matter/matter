@@ -115,7 +115,9 @@ publishing the MPD or any track header. It sends an empty PUT to the allocated
 publishing-point URL, satisfying the first-request probe in DASH-IF Ingest 1.2
 §6.2(1). The adapter rejects media uploads before a successful probe in this
 mode. Then publish the MPD and one CMAF header per track before media segments,
-as in §6.2(2). The independent peer checks this order. The SDK-compatible
+as in §6.2(2). The publisher rejects an Interface-1 header before a successful
+MPD upload and media before that track's successful header upload. The independent
+peer checks rejection without extra PUTs and the accepted upload order. The SDK-compatible
 default keeps its existing MPD-first upload flow. The MPD remains at
 `session_<number>/index.mpd` for SDK compatibility; the §6.2(2) recommendation
 to place it directly at the publishing point plus filename and other Interface-1

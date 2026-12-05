@@ -41,6 +41,7 @@ module Matter
       @tls : OpenSSL::SSL::Context::Client
       @initializations = {} of String => Tuple(String, Bytes)
       @session_started = false
+      @manifest_published = false
 
       def initialize(base_url : String, @session_number : UInt64,
                      tls : OpenSSL::SSL::Context::Client,
@@ -81,10 +82,12 @@ module Matter
       def publish_manifest(data : Bytes) : Nil
         ensure_interface1_started
         upload(MANIFEST_NAME, MANIFEST_CONTENT_TYPE, data)
+        @manifest_published = true
       end
 
       def publish_initialization(track : String, data : Bytes, kind : TrackKind = TrackKind::Video) : Nil
         ensure_interface1_started
+        ensure_interface1_manifest_published
         name = encoded_track(track)
         content_type = kind.audio? ? AUDIO_INITIALIZATION_CONTENT_TYPE : INITIALIZATION_CONTENT_TYPE
         suffix = CmafIngestPaths.initialization_path(name, @naming)
@@ -97,6 +100,10 @@ module Matter
         ensure_interface1_started
         raise ArgumentError.new("CMAF segment sequence must be positive") if sequence.zero?
         name = encoded_track(track)
+        ensure_interface1_manifest_published
+        if @naming == CmafIngestNaming::DashIfInterface1 && !@initializations.has_key?(name)
+          raise ArgumentError.new("DASH-IF Interface-1 track initialization must be uploaded before media")
+        end
         content_type = kind.audio? ? AUDIO_SEGMENT_CONTENT_TYPE : SEGMENT_CONTENT_TYPE
         suffix = CmafIngestPaths.segment_path(name, sequence)
         upload(suffix, content_type, data, recovery_header: name)
@@ -112,6 +119,12 @@ module Matter
       private def ensure_interface1_started : Nil
         if @naming == CmafIngestNaming::DashIfInterface1 && !@session_started
           raise ArgumentError.new("DASH-IF Interface-1 session must start before CMAF objects are uploaded")
+        end
+      end
+
+      private def ensure_interface1_manifest_published : Nil
+        if @naming == CmafIngestNaming::DashIfInterface1 && !@manifest_published
+          raise ArgumentError.new("DASH-IF Interface-1 MPD must be uploaded before track objects")
         end
       end
 
