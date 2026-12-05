@@ -14,6 +14,13 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   pinned SDK camera-app naming remains the default. An independent HTTPS peer
   verifies MPD token rules, object paths, and both decoded tracks.
 
+### Push AV CMAF producer reference time
+
+- Add an explicit host-supplied NTP/media-time pair to H.264 and Opus CMAF
+  fragments, writing a version-1 `prft` box before each movie fragment. The
+  existing overloads retain their prior bytes when no reference is supplied.
+  Independent GitHub FFprobe/FFmpeg lanes check the box and decode both tracks.
+
 ### Joint Fabric JCM recovery coverage
 
 - Extend the pinned SDK JFC interoperability lane to restart the Crystal

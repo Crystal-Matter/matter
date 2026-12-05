@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 import subprocess
 
+from verify_cmaf_prft import verify_prft
+
 
 def split_annex_b(data):
     markers = list(re.finditer(b"\x00\x00\x00\x01|\x00\x00\x01", data))
@@ -45,6 +47,7 @@ def main():
         ["crystal", "run", "e2e/cmaf_h264_fragment.cr", "--error-trace", "--", str(directory)],
         check=True,
     )
+    verify_prft(directory / "segment_0001.m4s", 0xE8F07E8080000000, 0)
     stream = directory / "combined.mp4"
     result = subprocess.check_output(
         ["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0",
