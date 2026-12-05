@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 import subprocess
 
+from verify_cmaf_prft import verify_prft
+
 
 def ogg_packets(data):
     offset = 0
@@ -49,6 +51,7 @@ def main():
         ["crystal", "run", "e2e/cmaf_opus_fragment.cr", "--error-trace", "--", str(directory)],
         check=True,
     )
+    verify_prft(directory / "segment_0001.m4s", 0xE8F07E8080000000, 0)
     stream = directory / "combined.mp4"
     result = subprocess.check_output(
         ["ffprobe", "-v", "error", "-count_packets", "-select_streams", "a:0",

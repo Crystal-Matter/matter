@@ -48,4 +48,25 @@ describe Matter::Media::CmafH264Muxer do
                      Matter::Media::CmafH264Muxer::SAMPLE_IS_DEPENDENT_NON_SYNC,
                      Matter::Media::CmafH264Muxer::SAMPLE_IS_DEPENDENT_NON_SYNC])
   end
+
+  it "writes a host-supplied producer reference time before the movie fragment" do
+    muxer = Matter::Media::CmafH264Muxer.new(64_u16, 64_u16, sps, pps)
+    reference = Matter::Media::CmafProducerReferenceTime.new(0xE8F07E8080000000_u64, 90_000_u64)
+    segment = muxer.media_segment(2_u32, 90_000_u64, 90_000_u32, [idr], reference_time: reference)
+    styp_size = IO::ByteFormat::BigEndian.decode(UInt32, segment[0, 4]).to_i
+    IO::ByteFormat::BigEndian.decode(UInt32, segment[styp_size, 4]).should eq(32_u32)
+    String.new(segment[styp_size + 4, 4]).should eq("prft")
+    IO::ByteFormat::BigEndian.decode(UInt32, segment[styp_size + 8, 4]).should eq(0x01000000_u32)
+    IO::ByteFormat::BigEndian.decode(UInt32, segment[styp_size + 12, 4]).should eq(Matter::Media::CmafH264Muxer::TRACK_ID)
+    IO::ByteFormat::BigEndian.decode(UInt64, segment[styp_size + 16, 8]).should eq(reference.ntp_timestamp)
+    IO::ByteFormat::BigEndian.decode(UInt64, segment[styp_size + 24, 8]).should eq(reference.media_time)
+    moof_start = styp_size + 32
+    moof_size = IO::ByteFormat::BigEndian.decode(UInt32, segment[moof_start, 4]).to_i
+    String.new(segment[moof_start + 4, 4]).should eq("moof")
+    String.new(segment[moof_start + moof_size + 4, 4]).should eq("mdat")
+    trun = String.new(segment).index("trun") || raise Matter::ProtocolError.new("CMAF trun box missing")
+    IO::ByteFormat::BigEndian.decode(UInt32, segment[trun + 12, 4]).should eq((moof_size + 8).to_u32)
+    legacy = muxer.media_segment(2_u32, 90_000_u64, 90_000_u32, [idr])
+    String.new(legacy).includes?("prft").should be_false
+  end
 end
