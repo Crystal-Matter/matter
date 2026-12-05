@@ -7,6 +7,7 @@ context = OpenSSL::SSL::Context::Client.new
 context.ca_certificates = ENV.fetch("PUSH_AV_CMAF_PEER_CA")
 initialization = Bytes[0, 0, 0, 8, 0x66, 0x74, 0x79, 0x70]
 segment = Bytes[0, 0, 0, 8, 0x6D, 0x64, 0x61, 0x74]
+manifest = "<MPD/>".to_slice
 interface1 = Matter::Media::CmafIngestNaming::DashIfInterface1
 
 [
@@ -18,6 +19,7 @@ interface1 = Matter::Media::CmafIngestNaming::DashIfInterface1
   publisher = Matter::Media::CmafIngestPublisher.new(url, session_number, context, naming)
   begin
     publisher.start_interface1_session if naming == interface1
+    publisher.publish_manifest(manifest) if naming == interface1
     publisher.publish_initialization("camera1", initialization)
     if expected_error
       begin
@@ -45,6 +47,9 @@ begin
   expected = [] of Hash(String, String?)
   {42_u64, 43_u64, 44_u64, 45_u64}.each do |session_number|
     expected << {"path" => "/publishing/", "content_type" => nil, "body" => ""} unless session_number == 45_u64
+    if session_number != 45_u64
+      expected << {"path" => "/publishing/session_#{session_number}/index.mpd", "content_type" => "application/dash+xml", "body" => manifest.hexstring}
+    end
     base = "/publishing/session_#{session_number}/camera1/"
     header_name = session_number == 45_u64 ? "camera1.init" : "header.init"
     header = {"path" => "#{base}#{header_name}", "content_type" => "video/mp4", "body" => initialization.hexstring} of String => String?
