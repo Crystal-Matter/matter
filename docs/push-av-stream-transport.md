@@ -122,9 +122,14 @@ to place it directly at the publishing point plus filename and other Interface-1
 requirements still need separate conformance work.
 The publisher opens a fresh TLS connection after a TCP I/O failure, reuploads the
 last successful initialization for the affected track, and retries the exact
-failed PUT once. It does not retry HTTP rejection or TLS validation errors; a
-second failure is returned to the host. The publisher retains initialization
-bytes in memory for this purpose. The host still owns capture, encoding,
+failed PUT once. In opt-in Interface-1 mode, an HTTP 412 response to a media
+segment also causes that track's cached CMAF header to be retransmitted, followed
+by one replay of the same segment PUT. A repeated 412 is returned to the host.
+The SDK-compatible default continues to return HTTP rejections without replay.
+Other HTTP errors, including 403 authentication or permission failures, and TLS
+validation errors are returned to the host without automatic retry. The publisher
+retains initialization bytes in memory for recovery; host code must supply updated
+credentials before retrying an authentication failure. The host still owns capture, encoding,
 broader CMAF muxing, TLS provisioning policy, longer outage recovery and
 cluster lifecycle wiring; the configuration-only example does not upload.
 The independent HTTPS peer GitHub lane verifies actual bytes, paths, and

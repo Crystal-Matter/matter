@@ -17,6 +17,17 @@ module Matter
       SEGMENT_CONTENT_TYPE              = "video/iso.segment"
       AUDIO_INITIALIZATION_CONTENT_TYPE = "audio/mp4"
       AUDIO_SEGMENT_CONTENT_TYPE        = "audio/iso.segment"
+      MISSING_INITIALIZATION_STATUS     = 412
+
+      # Preserve the receiver's status so callers can distinguish a rejected
+      # object from a network failure and decide whether credentials must change.
+      class HttpResponseError < TransportError
+        getter status_code : Int32
+
+        def initialize(path : String, @status_code : Int32)
+          super("CMAF ingest rejected #{path} with HTTP #{@status_code}")
+        end
+      end
 
       enum TrackKind
         Video
@@ -117,6 +128,16 @@ module Matter
         path = "#{@base_path}session_#{@session_number}/#{suffix}"
         begin
           put(path, content_type, data)
+        rescue ex : HttpResponseError
+          # A 412 identifies a missing or incorrect track initialization. In
+          # Interface-1 mode, restore only that track's last accepted header,
+          # then replay this same object once. Other HTTP errors need host
+          # policy (for example renewed credentials for a 403).
+          raise ex unless ex.status_code == MISSING_INITIALIZATION_STATUS &&
+                          @naming == CmafIngestNaming::DashIfInterface1
+          track = recovery_header || raise ex
+          retransmit_header(track)
+          put(path, content_type, data)
         rescue IO::Error
           # A response can be lost after the peer accepted the segment. Repeat
           # the same PUT only after opening a new connection and re-sending the
@@ -124,11 +145,7 @@ module Matter
           @client.close
           @client = new_client
           if recovery_header
-            header = @initializations[recovery_header]?
-            raise TransportError.new("CMAF ingest cannot recover #{path} without its initialization") unless header
-            header_type, header_data = header
-            header_path = "#{@base_path}session_#{@session_number}/#{CmafIngestPaths.initialization_path(recovery_header, @naming)}"
-            put(header_path, header_type, header_data)
+            retransmit_header(recovery_header)
           end
           put(path, content_type, data)
         end
@@ -136,12 +153,20 @@ module Matter
         raise TransportError.new("CMAF ingest upload failed for #{path}: #{ex.message}", cause: ex)
       end
 
+      private def retransmit_header(track : String) : Nil
+        header = @initializations[track]?
+        raise TransportError.new("CMAF ingest cannot recover #{track} without its initialization") unless header
+        content_type, data = header
+        path = "#{@base_path}session_#{@session_number}/#{CmafIngestPaths.initialization_path(track, @naming)}"
+        put(path, content_type, data)
+      end
+
       private def put(path : String, content_type : String?, data : Bytes) : Nil
         headers = HTTP::Headers.new
         headers["Content-Type"] = content_type if content_type
         response = @client.exec("PUT", path, headers, data)
         return if response.status_code.in?(200..299)
-        raise TransportError.new("CMAF ingest rejected #{path} with HTTP #{response.status_code}")
+        raise HttpResponseError.new(path, response.status_code)
       end
     end
   end
