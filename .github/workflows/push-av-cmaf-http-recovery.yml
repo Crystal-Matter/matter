@@ -1,0 +1,47 @@
+name: Push AV CMAF HTTP recovery peer
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/push-av-cmaf-http-recovery.yml'
+      - 'e2e/cmaf_http_recovery_peer.cr'
+      - 'e2e/support/cmaf_http_recovery_peer.py'
+      - 'src/matter/media/cmaf_ingest_publisher.cr'
+
+jobs:
+  independent-http-recovery-peer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: 1.22.0
+      - run: shards install
+      - name: Verify bounded 412 replay and terminal 403 over TLS
+        shell: bash
+        run: |
+          set -euo pipefail
+          peer_dir="$(mktemp -d)"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -keyout "$peer_dir/key.pem" -out "$peer_dir/cert.pem" \
+            -subj '/CN=localhost' -addext 'subjectAltName=IP:127.0.0.1' \
+            >/dev/null 2>&1
+          python3 e2e/support/cmaf_http_recovery_peer.py \
+            --certificate "$peer_dir/cert.pem" --key "$peer_dir/key.pem" \
+            --port-file "$peer_dir/port" \
+            >"$peer_dir/peer.log" 2>&1 &
+          peer_pid=$!
+          trap 'kill "$peer_pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 50); do
+            if test -s "$peer_dir/port"; then break; fi
+            sleep 0.1
+          done
+          test -s "$peer_dir/port"
+          PUSH_AV_CMAF_PEER_URL="https://127.0.0.1:$(cat "$peer_dir/port")/publishing/" \
+            PUSH_AV_CMAF_PEER_CA="$peer_dir/cert.pem" \
+            crystal run e2e/cmaf_http_recovery_peer.cr --error-trace || {
+              cat "$peer_dir/peer.log"
+              exit 1
+            }
