@@ -109,6 +109,7 @@ push.on_manual_trigger = ->(fabric : UInt8, id : UInt16, reason : PushAv::Activa
             raise Matter::ProtocolError.new("Push AV TLS context missing")
   publisher = Matter::Media::CmafIngestPublisher.new(allocated.url, HOST_SESSION_NUMBER, context, naming)
   begin
+    publisher.start_interface1_session if naming == Matter::Media::CmafIngestNaming::DashIfInterface1
     publisher.publish_manifest(manifest)
     publisher.publish_initialization(name, initialization)
     publisher.publish_initialization(audio_name, audio_initialization,
