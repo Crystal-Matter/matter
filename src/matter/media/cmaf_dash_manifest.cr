@@ -1,4 +1,5 @@
 require "uri"
+require "./cmaf_ingest_paths"
 
 module Matter
   module Media
@@ -43,7 +44,8 @@ module Matter
 
       def initialize(@track_name : String, @codecs : String, @bandwidth : UInt32,
                      @width : UInt16, @height : UInt16, @first_segment : UInt32,
-                     segment_durations_ms : Array(UInt16), @audio : AudioTrack? = nil)
+                     segment_durations_ms : Array(UInt16), @audio : AudioTrack? = nil,
+                     @naming : CmafIngestNaming = CmafIngestNaming::SdkCompatible)
         unless @track_name.bytesize.in?(1..16) && @track_name != "." && @track_name != ".."
           raise ArgumentError.new("CMAF track name must be 1 to 16 bytes and cannot be a path parent")
         end
@@ -68,6 +70,8 @@ module Matter
 
       def render : String
         track = URI.encode_path_segment(@track_name)
+        initialization = CmafIngestPaths.initialization_template(track, @naming)
+        media = CmafIngestPaths.media_template(track, @naming)
         total_ms = @segment_durations_ms.reduce(0_u64) { |sum, segment_duration| sum + segment_duration.to_u64 }
         duration = "PT#{total_ms // TIMESCALE_MS.to_u64}.#{(total_ms % TIMESCALE_MS.to_u64).to_s.rjust(3, '0')}S"
         timeline = @segment_durations_ms.map { |milliseconds| %(<S d="#{milliseconds}"/>) }.join
@@ -77,7 +81,7 @@ module Matter
           %(  <Period start="PT0S">),
           %(    <AdaptationSet id="0" contentType="video" mimeType="video/mp4" segmentAlignment="true" startWithSAP="1">),
           %(      <Representation id="#{track}" codecs="#{@codecs}" bandwidth="#{@bandwidth}" width="#{@width}" height="#{@height}">),
-          %(        <SegmentTemplate timescale="#{TIMESCALE_MS}" startNumber="#{@first_segment}" initialization="#{track}/#{track}.init" media="#{track}/segment_$Number%04d$.m4s">),
+          %(        <SegmentTemplate timescale="#{TIMESCALE_MS}" startNumber="#{@first_segment}" initialization="#{initialization}" media="#{media}">),
           %(          <SegmentTimeline>#{timeline}</SegmentTimeline>),
           %(        </SegmentTemplate>),
           %(      </Representation>),
@@ -85,12 +89,14 @@ module Matter
         ]
         if audio = @audio
           audio_track = URI.encode_path_segment(audio.track_name)
+          audio_initialization = CmafIngestPaths.initialization_template(audio_track, @naming)
+          audio_media = CmafIngestPaths.media_template(audio_track, @naming)
           audio_timeline = audio.segment_durations_ms.map { |milliseconds| %(<S d="#{milliseconds}"/>) }.join
           lines.concat([
             %(    <AdaptationSet id="1" contentType="audio" mimeType="audio/mp4" segmentAlignment="true" startWithSAP="1">),
             %(      <Representation id="#{audio_track}" codecs="opus" bandwidth="#{audio.bandwidth}" audioSamplingRate="#{OPUS_SAMPLE_RATE}">),
             %(        <AudioChannelConfiguration schemeIdUri="urn:mpeg:dash:23003:3:audio_channel_configuration:2011" value="#{audio.channels}"/>),
-            %(        <SegmentTemplate timescale="#{TIMESCALE_MS}" startNumber="#{audio.first_segment}" initialization="#{audio_track}/#{audio_track}.init" media="#{audio_track}/segment_$Number%04d$.m4s">),
+            %(        <SegmentTemplate timescale="#{TIMESCALE_MS}" startNumber="#{audio.first_segment}" initialization="#{audio_initialization}" media="#{audio_media}">),
             %(          <SegmentTimeline>#{audio_timeline}</SegmentTimeline>),
             %(        </SegmentTemplate>),
             %(      </Representation>),

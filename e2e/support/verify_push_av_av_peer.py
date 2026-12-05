@@ -89,13 +89,15 @@ def wait_for_peer(port_file, peer, timeout=10):
     raise RuntimeError("independent peer did not publish its port")
 
 
-def verify_uploaded_media(received, directory):
+def verify_uploaded_media(received, directory, interface_1_naming=False):
     base = "/publishing/session_44/"
+    video_initialization = "header.init" if interface_1_naming else "camera1.init"
+    audio_initialization = "header.init" if interface_1_naming else "microphone1.init"
     expected_types = {
         f"{base}index.mpd": "application/dash+xml",
-        f"{base}camera1/camera1.init": "video/mp4",
+        f"{base}camera1/{video_initialization}": "video/mp4",
         f"{base}camera1/segment_1001.m4s": "video/iso.segment",
-        f"{base}microphone1/microphone1.init": "audio/mp4",
+        f"{base}microphone1/{audio_initialization}": "audio/mp4",
     }
     for number in range(AUDIO_SEGMENT_NUMBER, AUDIO_SEGMENT_NUMBER + AUDIO_PACKET_COUNT):
         expected_types[f"{base}microphone1/segment_{number:04d}.m4s"] = "audio/iso.segment"
@@ -113,6 +115,16 @@ def verify_uploaded_media(received, directory):
     sets = root.findall(".//dash:AdaptationSet", ns)
     if len(sets) != 2 or [item.get("contentType") for item in sets] != ["video", "audio"]:
         raise RuntimeError("MPD does not advertise separate video and audio AdaptationSets")
+    templates = [item.find(".//dash:SegmentTemplate", ns) for item in sets]
+    if interface_1_naming:
+        initialization_templates = [item.get("initialization", "") for item in templates]
+        media_templates = [item.get("media", "") for item in templates]
+        if initialization_templates != ["$RepresentationID$/header.init"] * 2 or \
+           media_templates != ["$RepresentationID$/segment_$Number%04d$.m4s"] * 2:
+            raise RuntimeError("MPD lacks shared Interface-1 SegmentTemplate paths")
+        if any(value.count("$RepresentationID$") != 1 for value in initialization_templates + media_templates) \
+           or any(value.count("$Number%04d$") != 1 for value in media_templates):
+            raise RuntimeError("MPD has invalid Interface-1 template token counts")
     for adaptation, name, count, duration in ((sets[0], "camera1", 1, 1000),
                                               (sets[1], "microphone1", AUDIO_PACKET_COUNT, 20)):
         representation = adaptation.find("dash:Representation", ns)
@@ -123,8 +135,10 @@ def verify_uploaded_media(received, directory):
            or int(template.get("timescale", "0")) != 1000 \
            or int(template.get("startNumber", "0")) != AUDIO_SEGMENT_NUMBER:
             raise RuntimeError(f"invalid {name} MPD timing")
-        if representation.get("id") != name or template.get("initialization") != f"{name}/{name}.init" \
-           or template.get("media") != f"{name}/segment_$Number%04d$.m4s":
+        initialization_reference = template.get("initialization", "").replace("$RepresentationID$", name)
+        media_reference = template.get("media", "").replace("$RepresentationID$", name)
+        if representation.get("id") != name or initialization_reference != f"{name}/{video_initialization if name == 'camera1' else audio_initialization}" \
+           or media_reference != f"{name}/segment_$Number%04d$.m4s":
             raise RuntimeError(f"invalid {name} MPD object references")
         for number in range(AUDIO_SEGMENT_NUMBER, AUDIO_SEGMENT_NUMBER + count):
             media = f"{base}{name}/segment_{number:04d}.m4s"
@@ -132,7 +146,7 @@ def verify_uploaded_media(received, directory):
                 raise RuntimeError(f"MPD references missing {name} media segment {number}")
     if sets[1].find("dash:Representation", ns).get("codecs") != "opus":
         raise RuntimeError("MPD does not advertise Opus audio")
-    initialization = bytes.fromhex(objects[f"{base}camera1/camera1.init"]["body"])
+    initialization = bytes.fromhex(objects[f"{base}camera1/{video_initialization}"]["body"])
     segment = bytes.fromhex(objects[f"{base}camera1/segment_1001.m4s"]["body"])
     stream = directory / "uploaded.mp4"
     stream.write_bytes(initialization + segment)
@@ -163,7 +177,7 @@ def verify_uploaded_media(received, directory):
         raise RuntimeError(f"FFmpeg did not decode three changing uploaded frames: {frame_hashes}")
     audio = directory / "uploaded_audio.mp4"
     with audio.open("wb") as output:
-        output.write(bytes.fromhex(objects[f"{base}microphone1/microphone1.init"]["body"]))
+        output.write(bytes.fromhex(objects[f"{base}microphone1/{audio_initialization}"]["body"]))
         for number in range(AUDIO_SEGMENT_NUMBER, AUDIO_SEGMENT_NUMBER + AUDIO_PACKET_COUNT):
             output.write(bytes.fromhex(objects[f"{base}microphone1/segment_{number:04d}.m4s"]["body"]))
     audio_info = json.loads(subprocess.check_output(
@@ -189,6 +203,7 @@ def verify_uploaded_media(received, directory):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--work-dir", type=Path, required=True)
+    parser.add_argument("--interface-1-naming", action="store_true")
     args = parser.parse_args()
     directory = args.work_dir.resolve()
     directory.mkdir(parents=True, exist_ok=True)
@@ -216,6 +231,8 @@ def main():
                 "PUSH_AV_CMAF_PEER_URL": url,
                 "PUSH_AV_CMAF_PEER_CA": str(certificate),
             }
+            if args.interface_1_naming:
+                environment["PUSH_AV_CMAF_NAMING"] = "dash-if-interface-1"
             subprocess.run(
                 ["crystal", "run", "e2e/push_av_av_peer.cr", "--error-trace", "--", str(directory)],
                 env={**os.environ, **environment}, check=True,
@@ -223,7 +240,7 @@ def main():
             context = ssl.create_default_context(cafile=str(certificate))
             with urlopen(f"https://127.0.0.1:{port}/__received", context=context, timeout=10) as response:
                 received = json.load(response)
-            verify_uploaded_media(received, directory)
+            verify_uploaded_media(received, directory, args.interface_1_naming)
             print("PASS: independent TLS peer received and decoded one Crystal Push AV H.264/Opus session")
         except Exception:
             if peer_log.exists():

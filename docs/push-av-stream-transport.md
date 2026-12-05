@@ -86,7 +86,7 @@ track and an optional Opus track. The host supplies each track's actual segment
 durations; audio and video must cover the same presentation interval. Require
 `matter/media/cmaf_dash_manifest` explicitly. Its relative initialization and
 media paths match the publisher's
-SDK-style PUT paths; the independent HTTPS peer parses the MPD and checks that
+SDK-style PUT paths by default; the independent HTTPS peer parses the MPD and checks that
 the referenced objects arrived. The host supplies encoded media and segment
 timing for both tracks.
 Require `matter/media/cmaf_ingest_publisher` explicitly, then pass the allocated
@@ -101,6 +101,15 @@ the host or written to a temporary file. The publisher uses the SDK camera
 app's `session_<number>/index.mpd`, `<track>/<track>.init`, and
 `<track>/segment_<number>.m4s` PUT paths and video or audio content types. The
 caller must only report Begin after media starts and End after the final upload.
+This default preserves the pinned Matter 1.6 SDK camera app's path convention.
+To opt into DASH-IF CMAF Ingest Interface-1 §6.2(16)(a–c) shared template
+naming, pass `Matter::Media::CmafIngestNaming::DashIfInterface1` to both
+`CmafDashManifest.new` and `CmafIngestPublisher.new`. The MPD then advertises
+identical `initialization="$RepresentationID$/header.init"` and
+`media="$RepresentationID$/segment_$Number%04d$.m4s"` templates for all tracks.
+The publisher sends `<track>/header.init` and the matching media objects. The
+SDK-compatible default remains available for peers using its literal init paths;
+the Interface-1 mode is verified by a separate independent HTTPS peer lane.
 The publisher opens a fresh TLS connection after a TCP I/O failure, reuploads the
 last successful initialization for the affected track, and retries the exact
 failed PUT once. It does not retry HTTP rejection or TLS validation errors; a

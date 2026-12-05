@@ -45,6 +45,17 @@ describe Matter::Media::CmafDashManifest do
     xml.includes?(%(mediaPresentationDuration="PT1.000S")).should be_true
   end
 
+  it "uses identical DASH-IF Interface-1 templates for video and audio" do
+    audio = DashManifest::AudioTrack.new("mic 1", 32_000_u32, 1_u8, 1001_u32, [1000_u16])
+    xml = DashManifest.new("camera 1", "avc1.42E01E", 128_000_u32,
+      64_u16, 64_u16, 1001_u32, [1000_u16], audio,
+      Matter::Media::CmafIngestNaming::DashIfInterface1).render
+    xml.scan(/initialization="\$RepresentationID\$\/header\.init"/).size.should eq(2)
+    xml.scan(/media="\$RepresentationID\$\/segment_\$Number%04d\$\.m4s"/).size.should eq(2)
+    xml.includes?(%(Representation id="camera%201")).should be_true
+    xml.includes?(%(Representation id="mic%201")).should be_true
+  end
+
   it "rejects audio tracks with mismatched duration or the video track name" do
     audio = DashManifest::AudioTrack.new("microphone", 32_000_u32, 1_u8, 1001_u32, [20_u16])
     expect_raises(ArgumentError) do
