@@ -13,7 +13,7 @@ class Receiver(BaseHTTPRequestHandler):
 
     def do_PUT(self):
         length = int(self.headers.get("Content-Length", "0"))
-        if length > 1024 * 1024 or (length == 0 and self.path != "/publishing/"):
+        if length > 1024 * 1024 or (length == 0 and not self.path.endswith("/")):
             self.send_error(413)
             return
         body = self.rfile.read(length)

@@ -110,6 +110,10 @@ identical `initialization="$RepresentationID$/header.init"` and
 The publisher sends `<track>/header.init` and the matching media objects. The
 SDK-compatible default remains available for peers using its literal init paths;
 the Interface-1 mode is verified by a separate independent HTTPS peer lane.
+In Interface-1 mode, `index.mpd`, track headers, and media are uploaded directly
+under the allocated publishing-point URL. The MPD's relative SegmentTemplate
+paths resolve to those objects without a BaseURL. The session number remains a
+cluster event identifier; it does not add a path component in this mode.
 With Interface-1 naming, call `publisher.start_interface1_session` before
 publishing the MPD or any track header. It sends an empty PUT to the allocated
 publishing-point URL, satisfying the first-request probe in DASH-IF Ingest 1.2
@@ -119,8 +123,7 @@ as in §6.2(2). The publisher rejects an Interface-1 header before a successful
 MPD upload and media before that track's successful header upload. The independent
 peer checks rejection without extra PUTs and the accepted upload order. The SDK-compatible
 default keeps its existing MPD-first upload flow. The MPD remains at
-`session_<number>/index.mpd` for SDK compatibility; the §6.2(2) recommendation
-to place it directly at the publishing point plus filename and other Interface-1
+`session_<number>/index.mpd` only in SDK-compatible mode. Other Interface-1
 requirements still need separate conformance work.
 The publisher opens a fresh TLS connection after a TCP I/O failure, reuploads the
 last successful initialization for the affected track, and retries the exact
