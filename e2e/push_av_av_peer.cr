@@ -4,6 +4,12 @@ require "../src/matter/media/cmaf_opus_muxer"
 require "../src/matter/media/cmaf_dash_manifest"
 require "../src/matter/media/cmaf_ingest_publisher"
 
+def expect_interface1_order_error(label : String, &)
+  yield
+  raise Matter::ProtocolError.new("Interface-1 accepted #{label}")
+rescue ArgumentError
+end
+
 alias PushAv = Matter::Cluster::PushAvStreamTransport
 alias TlsCert = Matter::Cluster::TlsCertificateManagement
 alias TlsClient = Matter::Cluster::TlsClientManagement
@@ -110,7 +116,24 @@ push.on_manual_trigger = ->(fabric : UInt8, id : UInt16, reason : PushAv::Activa
   publisher = Matter::Media::CmafIngestPublisher.new(allocated.url, HOST_SESSION_NUMBER, context, naming)
   begin
     publisher.start_interface1_session if naming == Matter::Media::CmafIngestNaming::DashIfInterface1
+    if naming == Matter::Media::CmafIngestNaming::DashIfInterface1
+      expect_interface1_order_error("video header before MPD") do
+        publisher.publish_initialization(name, initialization)
+      end
+      expect_interface1_order_error("video segment before MPD") do
+        publisher.publish_segment(name, HOST_SEGMENT_NUMBER, segment)
+      end
+    end
     publisher.publish_manifest(manifest)
+    if naming == Matter::Media::CmafIngestNaming::DashIfInterface1
+      expect_interface1_order_error("video segment before video header") do
+        publisher.publish_segment(name, HOST_SEGMENT_NUMBER, segment)
+      end
+      expect_interface1_order_error("audio segment before audio header") do
+        publisher.publish_segment(audio_name, HOST_SEGMENT_NUMBER, audio_segments.first,
+          Matter::Media::CmafIngestPublisher::TrackKind::Audio)
+      end
+    end
     publisher.publish_initialization(name, initialization)
     publisher.publish_initialization(audio_name, audio_initialization,
       Matter::Media::CmafIngestPublisher::TrackKind::Audio)
