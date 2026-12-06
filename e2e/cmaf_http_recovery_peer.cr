@@ -48,7 +48,7 @@ begin
   {42_u64, 43_u64, 44_u64, 45_u64}.each do |session_number|
     expected << {"path" => "/publishing/", "content_type" => nil, "body" => ""} unless session_number == 45_u64
     if session_number != 45_u64
-      expected << {"path" => "/publishing/session_#{session_number}/index.mpd", "content_type" => "application/dash+xml", "body" => manifest.hexstring}
+      expected << {"path" => "/publishing/session_#{session_number}/index.mpd", "content_type" => "application/dash+xml", "body" => manifest.hexstring} of String => String?
     end
     base = "/publishing/session_#{session_number}/camera1/"
     header_name = session_number == 45_u64 ? "camera1.init" : "header.init"
