@@ -16,7 +16,8 @@ interface1 = Matter::Media::CmafIngestNaming::DashIfInterface1
   {44_u64, interface1, 403},
   {45_u64, Matter::Media::CmafIngestNaming::SdkCompatible, 412},
 ].each do |session_number, naming, expected_error|
-  publisher = Matter::Media::CmafIngestPublisher.new(url, session_number, context, naming)
+  publishing_url = naming == interface1 ? "#{url}session_#{session_number}/" : url
+  publisher = Matter::Media::CmafIngestPublisher.new(publishing_url, session_number, context, naming)
   begin
     publisher.start_interface1_session if naming == interface1
     publisher.publish_manifest(manifest) if naming == interface1
@@ -46,9 +47,10 @@ begin
   received = JSON.parse(response.body).as_a
   expected = [] of Hash(String, String?)
   {42_u64, 43_u64, 44_u64, 45_u64}.each do |session_number|
-    expected << {"path" => "/publishing/", "content_type" => nil, "body" => ""} unless session_number == 45_u64
+    publishing_path = "/publishing/session_#{session_number}/"
+    expected << {"path" => publishing_path, "content_type" => nil, "body" => ""} unless session_number == 45_u64
     if session_number != 45_u64
-      expected << {"path" => "/publishing/session_#{session_number}/index.mpd", "content_type" => "application/dash+xml", "body" => manifest.hexstring} of String => String?
+      expected << {"path" => "#{publishing_path}index.mpd", "content_type" => "application/dash+xml", "body" => manifest.hexstring} of String => String?
     end
     base = "/publishing/session_#{session_number}/camera1/"
     header_name = session_number == 45_u64 ? "camera1.init" : "header.init"

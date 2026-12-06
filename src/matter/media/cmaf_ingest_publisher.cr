@@ -138,7 +138,7 @@ module Matter
 
       private def upload(suffix : String, content_type : String, data : Bytes,
                          recovery_header : String? = nil) : Nil
-        path = "#{@base_path}session_#{@session_number}/#{suffix}"
+        path = object_path(suffix)
         begin
           put(path, content_type, data)
         rescue ex : HttpResponseError
@@ -170,8 +170,16 @@ module Matter
         header = @initializations[track]?
         raise TransportError.new("CMAF ingest cannot recover #{track} without its initialization") unless header
         content_type, data = header
-        path = "#{@base_path}session_#{@session_number}/#{CmafIngestPaths.initialization_path(track, @naming)}"
+        path = object_path(CmafIngestPaths.initialization_path(track, @naming))
         put(path, content_type, data)
+      end
+
+      private def object_path(suffix : String) : String
+        if @naming == CmafIngestNaming::DashIfInterface1
+          "#{@base_path}#{suffix}"
+        else
+          "#{@base_path}session_#{@session_number}/#{suffix}"
+        end
       end
 
       private def put(path : String, content_type : String?, data : Bytes) : Nil

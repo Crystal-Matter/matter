@@ -90,7 +90,7 @@ def wait_for_peer(port_file, peer, timeout=10):
 
 
 def verify_uploaded_media(received, directory, interface_1_naming=False):
-    base = "/publishing/session_44/"
+    base = "/publishing/" if interface_1_naming else "/publishing/session_44/"
     video_initialization = "header.init" if interface_1_naming else "camera1.init"
     audio_initialization = "header.init" if interface_1_naming else "microphone1.init"
     expected_types = {
