@@ -29,6 +29,8 @@ AUDIO_SEGMENT_MS     =  20_u16
 sample_dir = ARGV.first? || raise ArgumentError.new("H.264 sample directory missing")
 url = ENV.fetch("PUSH_AV_CMAF_PEER_URL")
 ca_file = ENV.fetch("PUSH_AV_CMAF_PEER_CA")
+naming = ENV["PUSH_AV_CMAF_NAMING"]? == "dash-if-interface-1" ? Matter::Media::CmafIngestNaming::DashIfInterface1 : Matter::Media::CmafIngestNaming::SdkCompatible
+interface1_naming = naming == Matter::Media::CmafIngestNaming::DashIfInterface1
 uri = URI.parse(url)
 host = uri.host || raise Matter::ProtocolError.new("peer URL has no host")
 port = uri.port || raise Matter::ProtocolError.new("peer URL has no port")
@@ -44,18 +46,19 @@ end
 muxer = Matter::Media::CmafH264Muxer.new(64_u16, 64_u16, sps, pps)
 initialization = muxer.initialization_segment
 samples = frames.map { |nal| Matter::Media::CmafH264Muxer::Sample.new(HOST_SAMPLE_DURATION, [nal]) }
-segment = muxer.media_segment(HOST_SEGMENT_NUMBER, 0_u64, samples)
+segment = muxer.media_segment(HOST_SEGMENT_NUMBER, 0_u64, samples,
+  last_segment: interface1_naming)
 codec = "avc1.#{sps[1, 3].hexstring.upcase}"
 audio_muxer = Matter::Media::CmafOpusMuxer.new(opus_head)
 audio_initialization = audio_muxer.initialization_segment
 audio_segments = (0...AUDIO_PACKET_COUNT).map do |index|
   packet = audio_packets[index]
   audio_muxer.media_segment(HOST_SEGMENT_NUMBER + index.to_u32,
-    index.to_u64 * AUDIO_PACKET_TICKS.to_u64, AUDIO_PACKET_TICKS, packet)
+    index.to_u64 * AUDIO_PACKET_TICKS.to_u64, AUDIO_PACKET_TICKS, packet,
+    last_segment: interface1_naming && index == AUDIO_PACKET_COUNT - 1)
 end
 audio_track = Matter::Media::CmafDashManifest::AudioTrack.new("microphone1", 32_000_u32,
   audio_muxer.channels, HOST_SEGMENT_NUMBER, Array.new(AUDIO_PACKET_COUNT, AUDIO_SEGMENT_MS))
-naming = ENV["PUSH_AV_CMAF_NAMING"]? == "dash-if-interface-1" ? Matter::Media::CmafIngestNaming::DashIfInterface1 : Matter::Media::CmafIngestNaming::SdkCompatible
 manifest = Matter::Media::CmafDashManifest.new("camera1", codec, 128_000_u32,
   64_u16, 64_u16, HOST_SEGMENT_NUMBER, [1000_u16], audio_track, naming).render.to_slice
 

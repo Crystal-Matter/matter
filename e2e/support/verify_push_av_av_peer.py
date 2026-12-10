@@ -111,6 +111,25 @@ def verify_uploaded_media(received, directory, interface_1_naming=False):
     for path, content_type in expected_types.items():
         if objects[path]["content_type"] != content_type:
             raise RuntimeError(f"wrong content type for {path}")
+
+    def has_last_segment_brand(path):
+        segment = bytes.fromhex(objects[path]["body"])
+        if len(segment) < 16 or segment[4:8] != b"styp":
+            raise RuntimeError(f"missing CMAF styp box in {path}")
+        size = int.from_bytes(segment[:4], "big")
+        if size < 16 or size > len(segment) or (size - 16) % 4:
+            raise RuntimeError(f"malformed CMAF styp box in {path}")
+        return b"lmsg" in (segment[offset:offset + 4] for offset in range(16, size, 4))
+
+    video_path = f"{base}camera1/segment_1001.m4s"
+    if has_last_segment_brand(video_path) != interface_1_naming:
+        raise RuntimeError("video final-segment signaling does not match ingest mode")
+    final_audio_number = AUDIO_SEGMENT_NUMBER + AUDIO_PACKET_COUNT - 1
+    for number in range(AUDIO_SEGMENT_NUMBER, final_audio_number + 1):
+        audio_path = f"{base}microphone1/segment_{number:04d}.m4s"
+        expected_last = interface_1_naming and number == final_audio_number
+        if has_last_segment_brand(audio_path) != expected_last:
+            raise RuntimeError(f"audio final-segment signaling is wrong for {audio_path}")
     if interface_1_naming:
         first_paths = [entry["path"] for entry in received[:4]]
         expected_first_paths = ["/publishing/", f"{base}index.mpd",

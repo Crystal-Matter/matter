@@ -37,6 +37,7 @@ module Matter
       VIDEO_DEPTH                  =     0x0018_u16
       VIDEO_PREDEFINED             =     0xFFFF_u16
       MP4_BOX_HEADER_BYTES         =              8
+      LAST_SEGMENT_BRAND           = "lmsg"
 
       getter width : UInt16
       getter height : UInt16
@@ -84,14 +85,17 @@ module Matter
       # Convenience overload for one independently decodable access unit.
       # NAL units omit Annex B start codes; the muxer writes AVCC prefixes.
       def media_segment(sequence : UInt32, decode_time : UInt64, duration : UInt32,
-                        nals : Array(Bytes), *, reference_time : CmafProducerReferenceTime? = nil) : Bytes
-        media_segment(sequence, decode_time, [Sample.new(duration, nals)], reference_time: reference_time)
+                        nals : Array(Bytes), *, reference_time : CmafProducerReferenceTime? = nil,
+                        last_segment : Bool = false) : Bytes
+        media_segment(sequence, decode_time, [Sample.new(duration, nals)],
+          reference_time: reference_time, last_segment: last_segment)
       end
 
       # Each sample is one AVC access unit. The first sample must be an IDR;
       # later samples may be dependent pictures in the same CMAF fragment.
       def media_segment(sequence : UInt32, decode_time : UInt64,
-                        samples : Array(Sample), *, reference_time : CmafProducerReferenceTime? = nil) : Bytes
+                        samples : Array(Sample), *, reference_time : CmafProducerReferenceTime? = nil,
+                        last_segment : Bool = false) : Bytes
         raise ArgumentError.new("CMAF fragment sequence must be positive") if sequence.zero?
         raise ArgumentError.new("CMAF fragment needs at least one sample") if samples.empty?
         raise ArgumentError.new("CMAF fragment needs an IDR first sample") unless samples.first.nals.any? { |nal| nal_type(nal) == H264_IDR_NAL_TYPE }
@@ -123,6 +127,7 @@ module Matter
           io.write("cmfs".to_slice)
           write_u32(io, 0_u32)
           %w[cmfs iso6].each { |brand| io.write(brand.to_slice) }
+          io.write(LAST_SEGMENT_BRAND.to_slice) if last_segment
         end
         reference_time.write_to(output, TRACK_ID) if reference_time
         output.write(moof)

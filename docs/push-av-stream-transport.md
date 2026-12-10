@@ -150,6 +150,12 @@ fifty sequential 20 ms Opus segments in the same fabric-scoped session. Its
 independent peer checks both MPD AdaptationSets and all referenced objects,
 then FFprobe and FFmpeg parse and decode both tracks. This proves host-supplied
 media delivery, not live capture or encoding.
+When the host knows a track's final fragment, pass `last_segment: true` to
+`CmafH264Muxer#media_segment` or `CmafOpusMuxer#media_segment`. The fragment's
+`styp` then carries the `lmsg` brand described in DASH-IF Ingest 1.2 §6.2(19).
+The default fragment bytes remain unchanged. The independent dual-track lane
+checks `lmsg` only on each Interface-1 track's final fragment and decodes both
+tracks after upload. The host remains responsible for deciding when a track ends.
 An independent HTTPS peer drops the first segment response after accepting its
 bytes. The GitHub lane verifies a fresh connection receives the track
 initialization and identical segment path and bytes before publication succeeds.

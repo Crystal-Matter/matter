@@ -35,6 +35,7 @@ module Matter
       FULL_VOLUME                 =     0x0100_u16
       MATRIX_BOTTOM_RIGHT         = 0x40000000_u32
       MP4_BOX_HEADER_BYTES        =              8
+      LAST_SEGMENT_BRAND          = "lmsg"
 
       getter channels : UInt8
       getter pre_skip : UInt16
@@ -85,13 +86,16 @@ module Matter
 
       # Convenience overload for one Opus packet. Duration is in 48 kHz ticks.
       def media_segment(sequence : UInt32, decode_time : UInt64, duration : UInt32,
-                        packet : Bytes, *, reference_time : CmafProducerReferenceTime? = nil) : Bytes
-        media_segment(sequence, decode_time, [Sample.new(duration, packet)], reference_time: reference_time)
+                        packet : Bytes, *, reference_time : CmafProducerReferenceTime? = nil,
+                        last_segment : Bool = false) : Bytes
+        media_segment(sequence, decode_time, [Sample.new(duration, packet)],
+          reference_time: reference_time, last_segment: last_segment)
       end
 
       # Packets are written in decode order with one duration per sample.
       def media_segment(sequence : UInt32, decode_time : UInt64,
-                        samples : Array(Sample), *, reference_time : CmafProducerReferenceTime? = nil) : Bytes
+                        samples : Array(Sample), *, reference_time : CmafProducerReferenceTime? = nil,
+                        last_segment : Bool = false) : Bytes
         raise ArgumentError.new("CMAF fragment sequence must be positive") if sequence.zero?
         raise ArgumentError.new("CMAF fragment needs at least one sample") if samples.empty?
         raise ArgumentError.new("CMAF fragment has too many samples") if samples.size.to_u64 > UInt32::MAX.to_u64
@@ -113,6 +117,7 @@ module Matter
           io.write("cmfs".to_slice)
           write_u32(io, 0_u32)
           %w[cmfs iso6].each { |brand| io.write(brand.to_slice) }
+          io.write(LAST_SEGMENT_BRAND.to_slice) if last_segment
         end
         reference_time.write_to(output, TRACK_ID) if reference_time
         output.write(moof)
