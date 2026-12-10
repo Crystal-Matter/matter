@@ -856,6 +856,10 @@ The HTTPS certificate is generated per run and trusted only by fixture
 processes. This verifies the SDK's independently issued operational root and
 Crystal's trust and consent gates; it does not verify production DCL ledger
 freshness, VVS interoperability, or a production consent policy.
+After committed JCM, the fixture restarts B while leaving the SDK JFC and A
+running. It checks that B's joined identity persists and the former JFC's
+request to reopen joint commissioning is denied without changing B's fabrics
+or credentials. The denial is checked again after A restarts.
 
 `e2e/interop/sdk_jfadmin_multi.py` supplies isolated SDK issuer stores and a
 Crystal JFA to the unmodified official `TC_JFADMIN_2_2.py` and
