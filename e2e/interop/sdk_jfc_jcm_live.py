@@ -305,6 +305,21 @@ def run(args):
             if recovered.get(field) != committed.get(field):
                 raise RuntimeError(f"Crystal B changed {field} across committed restart")
 
+        # B must restore the joined-fabric authorization gate before A restarts.
+        # The SDK JFC still has CASE on B's original fabric but no longer owns
+        # B's Administrator fabric.
+        rejected_after_b_restart = jfc.command("pairing open-joint-commissioning-window 11 1 400 1000 1261")
+        jfc.expect(r"Received Command Response Status for Endpoint=1 Cluster=0x0000_0753 "
+                   r"Command=0x0000_0004 Status=0x7[Ee]", 90, rejected_after_b_restart)
+        jfc.expect(JFC_PROMPT_PATTERN, 30, rejected_after_b_restart)
+        after_b_rejection = inspect_identity(b_command)
+        for field in ("inspected_fabric_count", "inspected_administrator_fabric_index",
+                      "inspected_cross_signed_icac", "inspected_root_public_key",
+                      "inspected_node_id"):
+            if after_b_rejection.get(field) != recovered.get(field):
+                raise RuntimeError(f"Rejected SDK JFC window request changed B {field} after B restart")
+        print("PASS: B restart restores the joined-fabric window authorization gate", flush=True)
+
         # B's joined identity also depends on A's committed registration.
         # Restart A from its file backend while the independent JFC stays up,
         # then require the exact Administrator entries and Anchor identity.
