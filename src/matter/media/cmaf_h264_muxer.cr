@@ -1,4 +1,5 @@
 require "io/memory"
+require "./cmaf_bitrate"
 require "./cmaf_producer_reference_time"
 
 module Matter
@@ -51,8 +52,10 @@ module Matter
 
       @sps : Bytes
       @pps : Bytes
+      @bitrate : CmafBitrate?
 
-      def initialize(@width : UInt16, @height : UInt16, sps : Bytes, pps : Bytes)
+      def initialize(@width : UInt16, @height : UInt16, sps : Bytes, pps : Bytes,
+                     *, @bitrate : CmafBitrate? = nil)
         raise ArgumentError.new("CMAF video dimensions must be positive") if width.zero? || height.zero?
         validate_parameter_set(sps, H264_SPS_NAL_TYPE)
         validate_parameter_set(pps, H264_PPS_NAL_TYPE)
@@ -277,6 +280,13 @@ module Matter
               configuration.write_byte(AVC_PPS_COUNT)
               write_u16(configuration, @pps.size.to_u16)
               configuration.write(@pps)
+            end
+            if bitrate = @bitrate
+              write_box(avc1, "btrt") do |box|
+                write_u32(box, bitrate.buffer_size)
+                write_u32(box, bitrate.maximum)
+                write_u32(box, bitrate.average)
+              end
             end
           end
         end

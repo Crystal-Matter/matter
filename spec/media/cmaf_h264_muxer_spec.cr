@@ -31,6 +31,21 @@ describe Matter::Media::CmafH264Muxer do
     end
   end
 
+  it "writes optional host bitrate limits inside the AVC sample entry" do
+    bitrate = Matter::Media::CmafBitrate.new(16_000_u32, 256_000_u32, 128_000_u32)
+    muxer = Matter::Media::CmafH264Muxer.new(64_u16, 64_u16, sps, pps, bitrate: bitrate)
+    initialization = muxer.initialization_segment
+    position = String.new(initialization).index("btrt") || raise Matter::ProtocolError.new("CMAF btrt box missing")
+    IO::ByteFormat::BigEndian.decode(UInt32, initialization[position - 4, 4]).should eq(20_u32)
+    IO::ByteFormat::BigEndian.decode(UInt32, initialization[position + 4, 4]).should eq(bitrate.buffer_size)
+    IO::ByteFormat::BigEndian.decode(UInt32, initialization[position + 8, 4]).should eq(bitrate.maximum)
+    IO::ByteFormat::BigEndian.decode(UInt32, initialization[position + 12, 4]).should eq(bitrate.average)
+    legacy = Matter::Media::CmafH264Muxer.new(64_u16, 64_u16, sps, pps).initialization_segment
+    String.new(legacy).includes?("btrt").should be_false
+    expect_raises(ArgumentError) { Matter::Media::CmafBitrate.new(0_u32, 256_000_u32, 128_000_u32) }
+    expect_raises(ArgumentError) { Matter::Media::CmafBitrate.new(16_000_u32, 128_000_u32, 256_000_u32) }
+  end
+
   it "writes sample timing and sync flags for an IDR followed by dependent pictures" do
     muxer = Matter::Media::CmafH264Muxer.new(64_u16, 64_u16, sps, pps)
     samples = [

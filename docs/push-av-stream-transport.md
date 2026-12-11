@@ -81,6 +81,13 @@ the synchronized clock-to-media mapping; the muxers do not guess wall time.
 Calls without `reference_time:` retain the previous segment bytes for existing
 host integrations and do not satisfy that Interface-1 requirement. Independent
 GitHub FFprobe/FFmpeg lanes verify the exact box fields and decode the media.
+For DASH-IF Ingest 1.2 §6.2(12), pass a `Matter::Media::CmafBitrate` as
+`bitrate:` when constructing either muxer. The host supplies decoder buffer
+size in bytes, then maximum and average bitrate in bits per second; the
+average must be positive and no greater than the maximum. The muxer writes
+these values in a `btrt` box inside its AVC or Opus sample entry. Omitting
+`bitrate:` preserves existing initialization bytes. The independent Interface-1
+peer verifies both uploaded headers and still decodes both tracks.
 `Matter::Media::CmafDashManifest` can render a static DASH MPD for one H.264
 track and an optional Opus track. The host supplies each track's actual segment
 durations; audio and video must cover the same presentation interval. Require

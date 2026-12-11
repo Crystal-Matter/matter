@@ -27,6 +27,19 @@ describe Matter::Media::CmafOpusMuxer do
     expect_raises(ArgumentError) { Matter::Media::CmafOpusMuxer.new(invalid_head) }
   end
 
+  it "writes optional host bitrate limits inside the Opus sample entry" do
+    bitrate = Matter::Media::CmafBitrate.new(4_000_u32, 64_000_u32, 32_000_u32)
+    muxer = Matter::Media::CmafOpusMuxer.new(opus_head, bitrate: bitrate)
+    initialization = muxer.initialization_segment
+    position = String.new(initialization).index("btrt") || raise Matter::ProtocolError.new("Opus btrt box missing")
+    IO::ByteFormat::BigEndian.decode(UInt32, initialization[position - 4, 4]).should eq(20_u32)
+    IO::ByteFormat::BigEndian.decode(UInt32, initialization[position + 4, 4]).should eq(bitrate.buffer_size)
+    IO::ByteFormat::BigEndian.decode(UInt32, initialization[position + 8, 4]).should eq(bitrate.maximum)
+    IO::ByteFormat::BigEndian.decode(UInt32, initialization[position + 12, 4]).should eq(bitrate.average)
+    legacy = Matter::Media::CmafOpusMuxer.new(opus_head).initialization_segment
+    String.new(legacy).includes?("btrt").should be_false
+  end
+
   it "writes multiple timed packets in decode order and preserves the one-packet overload" do
     muxer = Matter::Media::CmafOpusMuxer.new(opus_head)
     packets = [Bytes[0xF8, 0xFF, 0xFE], Bytes[0xF8, 0xFF, 0xFD], Bytes[0xF8, 0xFF, 0xFC]]
