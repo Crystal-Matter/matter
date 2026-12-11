@@ -174,6 +174,27 @@ def verify_uploaded_media(received, directory, interface_1_naming=False):
     if sets[1].find("dash:Representation", ns).get("codecs") != "opus":
         raise RuntimeError("MPD does not advertise Opus audio")
     initialization = bytes.fromhex(objects[f"{base}camera1/{video_initialization}"]["body"])
+    audio_initialization_bytes = bytes.fromhex(objects[f"{base}microphone1/{audio_initialization}"]["body"])
+
+    def verify_bitrate_box(header, expected, track):
+        positions = [index for index in range(len(header)) if header.startswith(b"btrt", index)]
+        if not interface_1_naming:
+            if positions:
+                raise RuntimeError(f"SDK-compatible {track} header unexpectedly has btrt")
+            return
+        if len(positions) != 1:
+            raise RuntimeError(f"Interface-1 {track} header needs one btrt box")
+        position = positions[0]
+        if position < 4 or position + 16 > len(header) or \
+           int.from_bytes(header[position - 4:position], "big") != 20:
+            raise RuntimeError(f"malformed {track} btrt box")
+        values = tuple(int.from_bytes(header[position + offset:position + offset + 4], "big")
+                       for offset in (4, 8, 12))
+        if values != expected:
+            raise RuntimeError(f"wrong {track} btrt values: {values}")
+
+    verify_bitrate_box(initialization, (16_000, 256_000, 128_000), "video")
+    verify_bitrate_box(audio_initialization_bytes, (4_000, 64_000, 32_000), "audio")
     segment = bytes.fromhex(objects[f"{base}camera1/segment_1001.m4s"]["body"])
     stream = directory / "uploaded.mp4"
     stream.write_bytes(initialization + segment)
@@ -204,7 +225,7 @@ def verify_uploaded_media(received, directory, interface_1_naming=False):
         raise RuntimeError(f"FFmpeg did not decode three changing uploaded frames: {frame_hashes}")
     audio = directory / "uploaded_audio.mp4"
     with audio.open("wb") as output:
-        output.write(bytes.fromhex(objects[f"{base}microphone1/{audio_initialization}"]["body"]))
+        output.write(audio_initialization_bytes)
         for number in range(AUDIO_SEGMENT_NUMBER, AUDIO_SEGMENT_NUMBER + AUDIO_PACKET_COUNT):
             output.write(bytes.fromhex(objects[f"{base}microphone1/segment_{number:04d}.m4s"]["body"]))
     audio_info = json.loads(subprocess.check_output(

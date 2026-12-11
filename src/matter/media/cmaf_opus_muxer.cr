@@ -1,4 +1,5 @@
 require "io/memory"
+require "./cmaf_bitrate"
 require "./cmaf_producer_reference_time"
 
 module Matter
@@ -42,6 +43,8 @@ module Matter
       getter input_sample_rate : UInt32
       getter output_gain : Int16
 
+      @bitrate : CmafBitrate?
+
       struct Sample
         getter duration : UInt32
         getter packet : Bytes
@@ -49,7 +52,7 @@ module Matter
         def initialize(@duration : UInt32, @packet : Bytes); end
       end
 
-      def initialize(opus_head : Bytes)
+      def initialize(opus_head : Bytes, *, @bitrate : CmafBitrate? = nil)
         unless opus_head.size == OPUS_HEAD_BYTES && opus_head[0, OPUS_HEAD_MAGIC.bytesize] == OPUS_HEAD_MAGIC.to_slice &&
                opus_head[OPUS_HEAD_VERSION_OFFSET] == OPUS_HEAD_VERSION &&
                opus_head[OPUS_HEAD_CHANNEL_OFFSET].in?(MIN_CHANNEL_COUNT..MAX_CHANNEL_COUNT) &&
@@ -263,6 +266,13 @@ module Matter
               write_u32(configuration, input_sample_rate)
               write_u16(configuration, output_gain.to_u16!)
               configuration.write_byte(CHANNEL_MAPPING_FAMILY_ZERO)
+            end
+            if bitrate = @bitrate
+              write_box(opus, "btrt") do |box|
+                write_u32(box, bitrate.buffer_size)
+                write_u32(box, bitrate.maximum)
+                write_u32(box, bitrate.average)
+              end
             end
           end
         end
