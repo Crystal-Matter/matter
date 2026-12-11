@@ -12,6 +12,10 @@ from urllib.request import urlopen
 
 AUDIO_PACKET_COUNT = 50
 AUDIO_SEGMENT_NUMBER = 1001
+HOST_NTP_BASE = 0xE8F07E8080000000
+NTP_FRACTION_SCALE = 1 << 32
+AUDIO_PACKET_TICKS = 960
+AUDIO_TIMESCALE = 48_000
 
 
 def ogg_packets(data):
@@ -121,12 +125,39 @@ def verify_uploaded_media(received, directory, interface_1_naming=False):
             raise RuntimeError(f"malformed CMAF styp box in {path}")
         return b"lmsg" in (segment[offset:offset + 4] for offset in range(16, size, 4))
 
+    def verify_prft(path, expected_ntp, expected_media):
+        segment = bytes.fromhex(objects[path]["body"])
+        if len(segment) < 8 or segment[4:8] != b"styp":
+            raise RuntimeError(f"missing styp before prft in {path}")
+        styp_size = int.from_bytes(segment[:4], "big")
+        has_prft = segment[styp_size + 4:styp_size + 8] == b"prft"
+        if not interface_1_naming:
+            if has_prft:
+                raise RuntimeError(f"SDK-compatible {path} unexpectedly has prft")
+            return
+        if not has_prft or styp_size + 32 > len(segment) or \
+           int.from_bytes(segment[styp_size:styp_size + 4], "big") != 32:
+            raise RuntimeError(f"missing version-1 prft before moof in {path}")
+        fields = (
+            int.from_bytes(segment[styp_size + 8:styp_size + 12], "big"),
+            int.from_bytes(segment[styp_size + 12:styp_size + 16], "big"),
+            int.from_bytes(segment[styp_size + 16:styp_size + 24], "big"),
+            int.from_bytes(segment[styp_size + 24:styp_size + 32], "big"),
+        )
+        if fields != (0x01000000, 1, expected_ntp, expected_media) or \
+           segment[styp_size + 36:styp_size + 40] != b"moof":
+            raise RuntimeError(f"wrong prft time, track or placement in {path}: {fields}")
+
     video_path = f"{base}camera1/segment_1001.m4s"
+    verify_prft(video_path, HOST_NTP_BASE, 0)
     if has_last_segment_brand(video_path) != interface_1_naming:
         raise RuntimeError("video final-segment signaling does not match ingest mode")
     final_audio_number = AUDIO_SEGMENT_NUMBER + AUDIO_PACKET_COUNT - 1
     for number in range(AUDIO_SEGMENT_NUMBER, final_audio_number + 1):
         audio_path = f"{base}microphone1/segment_{number:04d}.m4s"
+        media_time = (number - AUDIO_SEGMENT_NUMBER) * AUDIO_PACKET_TICKS
+        ntp_time = HOST_NTP_BASE + media_time * NTP_FRACTION_SCALE // AUDIO_TIMESCALE
+        verify_prft(audio_path, ntp_time, media_time)
         expected_last = interface_1_naming and number == final_audio_number
         if has_last_segment_brand(audio_path) != expected_last:
             raise RuntimeError(f"audio final-segment signaling is wrong for {audio_path}")

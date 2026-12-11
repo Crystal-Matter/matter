@@ -81,6 +81,11 @@ the synchronized clock-to-media mapping; the muxers do not guess wall time.
 Calls without `reference_time:` retain the previous segment bytes for existing
 host integrations and do not satisfy that Interface-1 requirement. Independent
 GitHub FFprobe/FFmpeg lanes verify the exact box fields and decode the media.
+The composed Interface-1 TLS peer also supplies a synchronized reference-time
+pair to its video segment and every 20 ms Opus segment. Its independent receiver
+checks each uploaded `prft` box's placement, track ID, NTP timestamp and media
+time before decoding both streams. The SDK-compatible peer retains the prior
+fragment bytes without `prft`.
 For DASH-IF Ingest 1.2 §6.2(12), pass a `Matter::Media::CmafBitrate` as
 `bitrate:` when constructing either muxer. The host supplies decoder buffer
 size in bytes, then maximum and average bitrate in bits per second; the
