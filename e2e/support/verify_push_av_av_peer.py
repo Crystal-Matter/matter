@@ -250,6 +250,7 @@ def main():
                         "--key", str(key), "--port-file", str(port_file)]
         if args.interface_1_naming:
             peer_command.append("--allow-empty-probe")
+            peer_command.append("--track-connections")
         peer = subprocess.Popen(
             peer_command,
             stdout=output, stderr=subprocess.STDOUT,
@@ -271,6 +272,20 @@ def main():
             with urlopen(f"https://127.0.0.1:{port}/__received", context=context, timeout=10) as response:
                 received = json.load(response)
             verify_uploaded_media(received, directory, args.interface_1_naming)
+            if args.interface_1_naming:
+                with urlopen(f"https://127.0.0.1:{port}/__connections", context=context, timeout=10) as response:
+                    connections = json.load(response)
+                if [entry["path"] for entry in connections] != [entry["path"] for entry in received]:
+                    raise RuntimeError("Interface-1 connection trace lost or reordered CMAF objects")
+                control = {entry["source_port"] for entry in connections
+                           if entry["path"] in ("/publishing/", "/publishing/index.mpd")}
+                video = {entry["source_port"] for entry in connections
+                         if entry["path"].startswith("/publishing/camera1/")}
+                audio = {entry["source_port"] for entry in connections
+                         if entry["path"].startswith("/publishing/microphone1/")}
+                if len(control) != 1 or len(video) != 1 or len(audio) != 1 or \
+                   len(control | video | audio) != 3:
+                    raise RuntimeError(f"Interface-1 tracks did not use separate persistent TLS connections: {connections}")
             print("PASS: independent TLS peer received and decoded one Crystal Push AV H.264/Opus session")
         except Exception:
             if peer_log.exists():

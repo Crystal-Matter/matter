@@ -156,6 +156,13 @@ When the host knows a track's final fragment, pass `last_segment: true` to
 The default fragment bytes remain unchanged. The independent dual-track lane
 checks `lmsg` only on each Interface-1 track's final fragment and decodes both
 tracks after upload. The host remains responsible for deciding when a track ends.
+In Interface-1 mode, the publisher keeps a separate HTTPS connection for each
+CMAF track, while the initial probe and MPD use a control connection. A network
+failure reconnects only the affected track before retransmitting its header.
+The independent dual-track peer checks distinct, persistent TLS connections
+for video, audio, and control traffic. The SDK-compatible mode retains its
+single connection behavior.
+
 An independent HTTPS peer drops the first segment response after accepting its
 bytes. The GitHub lane verifies a fresh connection receives the track
 initialization and identical segment path and bytes before publication succeeds.
