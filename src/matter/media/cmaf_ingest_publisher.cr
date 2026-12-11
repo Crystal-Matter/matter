@@ -39,6 +39,7 @@ module Matter
       @host : String
       @port : Int32
       @tls : OpenSSL::SSL::Context::Client
+      @track_clients = {} of String => HTTP::Client
       @initializations = {} of String => Tuple(String, Bytes)
       @session_started = false
       @manifest_published = false
@@ -65,6 +66,7 @@ module Matter
 
       def close : Nil
         @client.close
+        @track_clients.each_value(&.close)
       end
 
       # DASH-IF Ingest Interface-1 §6.2(1): send an empty first request to the
@@ -92,7 +94,7 @@ module Matter
         content_type = kind.audio? ? AUDIO_INITIALIZATION_CONTENT_TYPE : INITIALIZATION_CONTENT_TYPE
         suffix = CmafIngestPaths.initialization_path(name, @naming)
         @initializations.delete(name)
-        upload(suffix, content_type, data)
+        upload(suffix, content_type, data, track: name)
         @initializations[name] = {content_type, data.dup}
       end
 
@@ -106,7 +108,7 @@ module Matter
         end
         content_type = kind.audio? ? AUDIO_SEGMENT_CONTENT_TYPE : SEGMENT_CONTENT_TYPE
         suffix = CmafIngestPaths.segment_path(name, sequence)
-        upload(suffix, content_type, data, recovery_header: name)
+        upload(suffix, content_type, data, track: name, recovery_header: name)
       end
 
       private def encoded_track(track : String) : String
@@ -136,11 +138,32 @@ module Matter
         client
       end
 
+      private def client_for(track : String?) : HTTP::Client
+        if @naming == CmafIngestNaming::DashIfInterface1
+          if name = track
+            return @track_clients.fetch(name) { @track_clients[name] = new_client }
+          end
+        end
+        @client
+      end
+
+      private def reconnect_client(track : String?) : Nil
+        if @naming == CmafIngestNaming::DashIfInterface1
+          if name = track
+            @track_clients[name]?.try(&.close)
+            @track_clients[name] = new_client
+            return
+          end
+        end
+        @client.close
+        @client = new_client
+      end
+
       private def upload(suffix : String, content_type : String, data : Bytes,
-                         recovery_header : String? = nil) : Nil
+                         track : String? = nil, recovery_header : String? = nil) : Nil
         path = object_path(suffix)
         begin
-          put(path, content_type, data)
+          put(path, content_type, data, track: track)
         rescue ex : HttpResponseError
           # A 412 identifies a missing or incorrect track initialization. In
           # Interface-1 mode, restore only that track's last accepted header,
@@ -148,19 +171,18 @@ module Matter
           # policy (for example renewed credentials for a 403).
           raise ex unless ex.status_code == MISSING_INITIALIZATION_STATUS &&
                           @naming == CmafIngestNaming::DashIfInterface1
-          track = recovery_header || raise ex
-          retransmit_header(track)
-          put(path, content_type, data)
+          header_track = recovery_header || raise ex
+          retransmit_header(header_track)
+          put(path, content_type, data, track: track)
         rescue IO::Error
           # A response can be lost after the peer accepted the segment. Repeat
           # the same PUT only after opening a new connection and re-sending the
           # track's CMAF header, as required by Interface-1 recovery.
-          @client.close
-          @client = new_client
+          reconnect_client(track)
           if recovery_header
             retransmit_header(recovery_header)
           end
-          put(path, content_type, data)
+          put(path, content_type, data, track: track)
         end
       rescue ex : IO::Error | OpenSSL::Error
         raise TransportError.new("CMAF ingest upload failed for #{path}: #{ex.message}", cause: ex)
@@ -171,7 +193,7 @@ module Matter
         raise TransportError.new("CMAF ingest cannot recover #{track} without its initialization") unless header
         content_type, data = header
         path = object_path(CmafIngestPaths.initialization_path(track, @naming))
-        put(path, content_type, data)
+        put(path, content_type, data, track: track)
       end
 
       private def object_path(suffix : String) : String
@@ -182,10 +204,11 @@ module Matter
         end
       end
 
-      private def put(path : String, content_type : String?, data : Bytes) : Nil
+      private def put(path : String, content_type : String?, data : Bytes,
+                      track : String? = nil) : Nil
         headers = HTTP::Headers.new
         headers["Content-Type"] = content_type if content_type
-        response = @client.exec("PUT", path, headers, data)
+        response = client_for(track).exec("PUT", path, headers, data)
         return if response.status_code.in?(200..299)
         raise HttpResponseError.new(path, response.status_code)
       end
