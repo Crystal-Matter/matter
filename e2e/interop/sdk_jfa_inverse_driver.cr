@@ -883,6 +883,18 @@ module SdkJfaInverseDriver
         end
         sleep 1.second
       end
+      acl_entry = committed_acl || raise Matter::ProtocolError.new("SDK JFA committed ACL entry disappeared")
+      cli_acls = IO::Memory.new
+      unless ChipTool::Commands::JointFabric.read_datastore(chip_context,
+               ["node-acl-list", SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s], cli_acls) == 0
+        raise Matter::ProtocolError.new("Crystal chip-tool could not read the SDK JFA NodeACLList")
+      end
+      expected_acl = "NodeID: 0x#{TEST_LIVE_NODE_ID.to_s(16)}, ListID: #{acl_entry.list_id}, " +
+                     "Privilege: View, AuthMode: CASE, Subjects: [0x#{TEST_ACL_SUBJECT_ID.to_s(16)}], " +
+                     "Targets: [], State: Committed"
+      unless cli_acls.to_s.includes?(expected_acl)
+        raise Matter::ProtocolError.new("Crystal chip-tool did not decode the committed SDK JFA node ACL")
+      end
 
       # Pinned SDK v1.6 loses Datastore list IDs when it reads a target ACL.
       # Restore the target directly before RemoveACLFromNode, so the SDK's
@@ -899,7 +911,6 @@ module SdkJfaInverseDriver
       unless switch_acl(im, switch_session, switch_peer) == initial_switch_acl
         raise Matter::ProtocolError.new("Switch ACL baseline changed after direct CASE cleanup")
       end
-      acl_entry = committed_acl || raise Matter::ProtocolError.new("SDK JFA committed ACL entry disappeared")
       invoke_datastore(im, session, peer, SdkDatastore::CMD_REMOVE_ACL_FROM_NODE,
         SdkDatastore::RemoveACLFromNodeRequest.new(acl_entry.list_id, TEST_LIVE_NODE_ID).to_slice)
       acl_removal_deadline = Time.instant + 90.seconds
@@ -916,6 +927,15 @@ module SdkJfaInverseDriver
       unless node_acl_list(im, session, peer) == initial_node_acls &&
              switch_acl(im, switch_session, switch_peer) == initial_switch_acl
         raise Matter::ProtocolError.new("SDK JFA ACL cleanup changed baseline lists")
+      end
+      cli_acls_after = IO::Memory.new
+      unless ChipTool::Commands::JointFabric.read_datastore(chip_context,
+               ["node-acl-list", SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s], cli_acls_after) == 0
+        raise Matter::ProtocolError.new("Crystal chip-tool could not reread the SDK JFA NodeACLList")
+      end
+      if cli_acls_after.to_s.includes?("0x#{TEST_ACL_SUBJECT_ID.to_s(16)}") ||
+         !cli_acls_after.to_s.includes?("NodeACLList: #{initial_node_acls.size} entries")
+        raise Matter::ProtocolError.new("Crystal chip-tool still displayed the removed SDK JFA ACL")
       end
       puts "PASS: Crystal controller observed SDK JFA ACL add on a live switch and cleared the Datastore entry"
 

@@ -123,6 +123,32 @@ describe ChipTool::Commands::JointFabric do
     ChipTool::Commands::JointFabric.format_node_key_set_list(value).should eq(expected)
   end
 
+  it "decodes Datastore node ACL subjects, nullable targets, and delivery status" do
+    scoped_acl = Jfd::DatastoreAccessControlEntryStruct.new(
+      Jfd::DatastoreAccessControlEntryPrivilegeEnum::View,
+      Jfd::DatastoreAccessControlEntryAuthModeEnum::CASE,
+      [0xA207_u64],
+      [Jfd::DatastoreAccessControlTargetStruct.new(Matter::Cluster::OnOff::CLUSTER_ID,
+        1_u16, nil)])
+    unscoped_acl = Jfd::DatastoreAccessControlEntryStruct.new(
+      Jfd::DatastoreAccessControlEntryPrivilegeEnum::Manage,
+      Jfd::DatastoreAccessControlEntryAuthModeEnum::CASE, nil, nil)
+    committed = Jfd::DatastoreACLEntryStruct.new(0xA203_u64, 3_u16, scoped_acl,
+      Jfd::DatastoreStatusEntryStruct.new(Jfd::DatastoreStateEnum::Committed,
+        123_u32, Jfd::NO_FAILURE_CODE))
+    pending = Jfd::DatastoreACLEntryStruct.new(0xA204_u64, 4_u16, unscoped_acl,
+      Jfd::DatastoreStatusEntryStruct.new(Jfd::DatastoreStateEnum::Pending,
+        456_u32, Jfd::NO_FAILURE_CODE))
+    report = joint_fabric_attribute_report(1_u16, Jfd::CLUSTER_ID,
+      Jfd::ATTR_NODE_ACL_LIST, TLV::Any.from_slice([committed, pending].to_tlv))
+    value = ChipTool::Commands::JointFabric.extract_attribute(report, 1_u16,
+      Jfd::CLUSTER_ID, Jfd::ATTR_NODE_ACL_LIST)
+    expected = "NodeACLList: 2 entries\n" +
+               "  NodeID: 0xa203, ListID: 3, Privilege: View, AuthMode: CASE, Subjects: [0xa207], Targets: [{Cluster: 0x6, Endpoint: 1, DeviceType: null}], State: Committed, Updated: 123, FailureCode: 0\n" +
+               "  NodeID: 0xa204, ListID: 4, Privilege: Manage, AuthMode: CASE, Subjects: null, Targets: null, State: Pending, Updated: 456, FailureCode: 0"
+    ChipTool::Commands::JointFabric.format_node_acl_list(value).should eq(expected)
+  end
+
   it "decodes and prints typed Datastore endpoint group delivery status" do
     committed = Jfd::DatastoreEndpointGroupIDEntryStruct.new(0xA203_u64, 1_u16, 0x1234_u16,
       Jfd::DatastoreStatusEntryStruct.new(Jfd::DatastoreStateEnum::Committed,
