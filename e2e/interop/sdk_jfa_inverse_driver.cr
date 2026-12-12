@@ -1,5 +1,6 @@
 require "../../src/matter/controller"
 require "../../src/matter/controller/joint_commissioning"
+require "../../examples/chip-tool/commands/jointfabric"
 
 private alias SdkDatastore = Matter::Cluster::JointFabricDatastore
 private alias SwitchGroups = Matter::Cluster::Groups
@@ -300,6 +301,7 @@ module SdkJfaInverseDriver
       session = Matter::Controller::Pairing::CasePairing.new.pair(client, peer, fabric,
         peer_node_id: SDK_JFA_ID, timeout: TIMEOUT)
       im = Matter::Controller::ImClient.new(client, TIMEOUT)
+      chip_context = ChipTool::Context.new(File.dirname(path), 10.seconds, state_store, client)
       admin_index = attribute(im, session, peer,
         Matter::Cluster::JointFabricAdministrator::CLUSTER_ID,
         Matter::Cluster::JointFabricAdministrator::ATTR_ADMINISTRATOR_FABRIC_INDEX)
@@ -405,6 +407,14 @@ module SdkJfaInverseDriver
              added_node.commissioning_status_entry.state == SdkDatastore::DatastoreStateEnum::Pending
         raise Matter::ProtocolError.new("SDK Datastore AddPendingNode returned different node fields")
       end
+      cli_node_list = IO::Memory.new
+      unless ChipTool::Commands::JointFabric.read_datastore(chip_context,
+               ["node-list", SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s], cli_node_list) == 0
+        raise Matter::ProtocolError.new("Crystal chip-tool could not read the SDK JFA NodeList")
+      end
+      unless cli_node_list.to_s.includes?("NodeID: 0x#{TEST_NODE_ID.to_s(16)}, FriendlyName: Crystal pending node, State: Pending")
+        raise Matter::ProtocolError.new("Crystal chip-tool decoded different SDK JFA NodeList fields")
+      end
       invoke_datastore(im, session, peer, SdkDatastore::CMD_UPDATE_NODE,
         SdkDatastore::UpdateNodeRequest.new(TEST_NODE_ID, "Crystal pending node updated").to_slice)
       updated_node = node_list(im, session, peer).find(&.node_id.==(TEST_NODE_ID)) ||
@@ -435,6 +445,14 @@ module SdkJfaInverseDriver
       unless added_admin.friendly_name == "Crystal SDK administrator" &&
              added_admin.vendor_id == TEST_ADMIN_VENDOR_ID && added_admin.icac == test_icac
         raise Matter::ProtocolError.new("SDK Datastore AddAdmin returned different administrator fields")
+      end
+      cli_admin_list = IO::Memory.new
+      unless ChipTool::Commands::JointFabric.read_datastore(chip_context,
+               ["admin-list", SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s], cli_admin_list) == 0
+        raise Matter::ProtocolError.new("Crystal chip-tool could not read the SDK JFA AdminList")
+      end
+      unless cli_admin_list.to_s.includes?("NodeID: 0x#{TEST_ADMIN_ID.to_s(16)}, FriendlyName: Crystal SDK administrator, VendorID: #{TEST_ADMIN_VENDOR_ID}")
+        raise Matter::ProtocolError.new("Crystal chip-tool decoded different SDK JFA AdminList fields")
       end
       invoke_datastore(im, session, peer, SdkDatastore::CMD_UPDATE_ADMIN,
         SdkDatastore::UpdateAdminRequest.new(TEST_ADMIN_ID,
