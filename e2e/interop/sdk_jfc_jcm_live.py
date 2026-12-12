@@ -302,6 +302,8 @@ def run(args):
                     committed_b.get("inspected_administrator_fabric_index") != 2 or \
                     not committed_b.get("inspected_cross_signed_icac"):
                 raise RuntimeError("B did not durably commit the joined fabric before the lost result")
+            recovery_icac = logs / "b-durable-cross-icac.tlv"
+            recovery_icac.write_bytes(committed_b["inspected_cross_signed_icac"])
             fabric_read = jfc.command("operationalcredentials read fabrics 11 0")
             jfc.expect(r"Fabrics:\s*1\s+entries", 90, fabric_read)
             jfc.expect(JFC_PROMPT_PATTERN, 30, fabric_read)
@@ -318,6 +320,7 @@ def run(args):
             recovering_env = crystal_dcl_env.copy()
             recovering_env["MATTER_JCM_TEST_SKIP_ANCHOR_COMMISSION"] = "1"
             recovering_env["MATTER_JCM_TEST_RESUME_AFTER_COMPLETE"] = "1"
+            recovering_env["MATTER_JCM_TEST_RECOVERY_ICAC_PATH"] = str(recovery_icac)
             run_command([str(args.driver), "commission", str(bootstrap), a_code, b_code,
                          str(b_root), str(a_exchange), str(a_command), str(cross_icac),
                          "5540", "5541"], logs / "crystal-jcm-post-complete-recovered.log",

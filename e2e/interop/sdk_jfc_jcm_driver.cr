@@ -154,9 +154,10 @@ module SdkJfcJcmDriver
                                        fabric : Matter::Controller::FabricInfo,
                                        b_peer : Socket::IPAddress) : Matter::Controller::JointCommissioning::Workflow::HandoffResultLookup
     ->(nonce : String) {
-      # Recover from B's committed credentials over fresh A-fabric CASE. The
-      # Anchor command did not return a result, so its separate RPC mailbox
-      # has no certificate to replay.
+      # The cross-ICAC is stored by B's host, not in its NOCs attribute: the
+      # latter carries B's operational signing chain. Require fresh A-fabric
+      # CASE and the joined Administrator index before accepting B's durable
+      # host witness for nonce-bound validation by resume_pending.
       session = Matter::Controller::Pairing::CasePairing.new.pair(client, b_peer, fabric,
         peer_node_id: B_JOINED_ID, timeout: OPERATION_TIMEOUT)
       im = Matter::Controller::ImClient.new(client, OPERATION_TIMEOUT)
@@ -172,8 +173,12 @@ module SdkJfcJcmDriver
       data = report.attribute_reports.as(Array(Matter::InteractionModel::AttributeReportIB))
         .first.attribute_data.as(Matter::InteractionModel::AttributeDataIB).data.as(TLV::Any)
       nocs = Array(Matter::Cluster::OperationalCredentials::Tlv::NOC).from_tlv(data.to_slice)
-      certificate = nocs.find(&.fabric_index.==(index)).try(&.icac) ||
-                    raise Matter::AuthenticationError.new("B's joined cross-ICAC is unavailable over CASE")
+      unless nocs.any?(&.fabric_index.==(index))
+        raise Matter::AuthenticationError.new("B's joined operational credentials are unavailable over CASE")
+      end
+      witness_path = ENV["MATTER_JCM_TEST_RECOVERY_ICAC_PATH"]? ||
+                     raise Matter::ConfigurationError.new("B's durable cross-ICAC witness path is unavailable")
+      certificate = File.read(witness_path).to_slice.dup
       Matter::Controller::JointCommissioning::Workflow::HandoffResult.new(nonce, certificate)
         .as(Matter::Controller::JointCommissioning::Workflow::HandoffResult?)
     }

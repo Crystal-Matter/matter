@@ -179,8 +179,10 @@ A second isolated fixture drops the Anchor command result immediately after
 `CommissioningComplete` succeeds. B restarts with the joined Administrator
 fabric committed while A still holds a pending handoff. The SDK JFC confirms
 its original-fabric CASE read still works; after A restarts, the driver uses
-fresh A-fabric CASE to B, verifies B's committed Administrator index and
-cross-ICAC, and resumes A's nonce-bound handoff. It then checks A's Datastore
+fresh A-fabric CASE to B and verifies B's committed Administrator index and
+operational credentials. B's restarted host supplies its separately persisted
+cross-ICAC, which the nonce-bound handoff validates against A's trusted root
+and pending joining key. It then checks A's Datastore
 registration and B's unchanged identity. Both interruption fixtures use fresh
 state separate from the successful JCM run.
 
