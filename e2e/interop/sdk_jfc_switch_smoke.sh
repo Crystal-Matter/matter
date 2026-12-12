@@ -85,6 +85,9 @@ if [[ "${MATTER_INTEROP_SCENARIO:-switch}" == jcm ]]; then
     --sdk "${sdk_root}" --jfa "${jfa_bin}" --driver "${driver_bin}" \
     --log-dir "${log_dir}/interrupted" --interrupt-after-add-icac
   python3 "${repo_root}/e2e/interop/sdk_jfc_jcm_live.py" \
+    --sdk "${sdk_root}" --jfa "${jfa_bin}" --driver "${driver_bin}" \
+    --log-dir "${log_dir}/post-complete" --interrupt-after-commissioning-complete
+  python3 "${repo_root}/e2e/interop/sdk_jfc_jcm_live.py" \
     --sdk "${sdk_root}" --jfa "${jfa_bin}" --driver "${driver_bin}" --log-dir "${log_dir}"
 else
   switch_bin="${MATTER_INTEROP_SWITCH_BIN:-${log_dir}/matter_switch}"

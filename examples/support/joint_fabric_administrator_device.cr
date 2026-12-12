@@ -325,6 +325,7 @@ module MatterJointFabricAdministrator
       getter test_friendly_name : String? = nil
       getter? jcm : Bool
       getter? interrupt_after_jcm_add_icac : Bool = false
+      getter? interrupt_after_jcm_commissioning_complete : Bool = false
       getter trusted_icac_public_key_b : Bytes?
       getter peer_admin_jfa_endpoint_id : UInt16?
       getter anchor_node_id : UInt64?
@@ -388,7 +389,8 @@ module MatterJointFabricAdministrator
                      @test_friendly_name : String? = nil,
                      @old_fabric_id : UInt64? = nil,
                      @old_root_public_key : Bytes? = nil,
-                     @interrupt_after_jcm_add_icac : Bool = false)
+                     @interrupt_after_jcm_add_icac : Bool = false,
+                     @interrupt_after_jcm_commissioning_complete : Bool = false)
       end
     end
 
@@ -4445,6 +4447,9 @@ module MatterJointFabricAdministrator
           command_id: Matter::Cluster::GeneralCommissioning::CMD_COMMISSIONING_COMPLETE,
           fields: Bytes.empty)
         assert_standard_commissioning_complete!(response)
+        if request.interrupt_after_jcm_commissioning_complete?
+          raise Matter::TransportError.new("Injected lost JCM result after CommissioningComplete")
+        end
       ensure
         client.close
         scanner.close
