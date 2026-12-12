@@ -1,6 +1,7 @@
 require "./e2e_helper"
 require "../../src/matter/controller"
 require "../../examples/support/joint_fabric_administrator_device"
+require "../../examples/chip-tool/commands/jointfabric"
 require "../interop/jfa_vvs_dcl_fixture"
 
 private alias JfaRolloutDatastore = Matter::Cluster::JointFabricDatastore
@@ -496,6 +497,16 @@ describe "three provisioned Joint Fabric Administrators" do
       admins.map(&.node_id).should contain(node_id)
       admins.first.icac.should eq(fabric.intermediate_cert)
     end
+
+    # Exercise the Crystal chip-tool's Joint Fabric read path over a real CASE
+    # session, using the Anchor controller's persisted fabric and counter lease.
+    chip_context = ChipTool::Context.new(E2E::LOG_DIR, E2E::COMMAND_TIMEOUT, anchor_store)
+    ChipTool::Commands::JointFabric.read_administrator(chip_context,
+      ["administrator-fabric-index", "0xA102", "1"]).should eq(0)
+    ChipTool::Commands::JointFabric.read_datastore(chip_context,
+      ["anchor-node-id", "0xA102", "1"]).should eq(0)
+    ChipTool::Commands::JointFabric.read_datastore(chip_context,
+      ["status", "0xA102", "1"]).should eq(0)
 
     discriminator = 0x0F00_u16
     passcode = 20_202_021_u32

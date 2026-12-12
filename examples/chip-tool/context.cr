@@ -3,7 +3,8 @@ require "file_utils"
 module ChipTool
   # Command-line context: where the controller keeps its state and how long to
   # wait for devices. The controller state lives in one YAML store,
-  # `<storage_directory>/controller.yml`, shared by every command.
+  # `<storage_directory>/controller.yml`, shared by every command. Embedders
+  # can supply an existing StateStore to share its counter lease and fabric.
   class Context
     UNCOMPRESSED_P256_POINT_TAG = 0x04_u8
     DEFAULT_TIMEOUT             = 10.seconds
@@ -20,10 +21,11 @@ module ChipTool
         resumption_store: Matter::Session::Case::ResumptionStore.new(@state_store.backend))
     end
 
-    def initialize(@storage_directory : String, @timeout : Time::Span = DEFAULT_TIMEOUT)
+    def initialize(@storage_directory : String, @timeout : Time::Span = DEFAULT_TIMEOUT,
+                   state_store : Matter::Controller::StateStore? = nil)
       FileUtils.mkdir_p(@storage_directory)
-      backend = Matter::Storage::YamlFile.new(File.join(@storage_directory, CONTROLLER_STATE_FILE))
-      @state_store = Matter::Controller::StateStore.new(backend)
+      @state_store = state_store || Matter::Controller::StateStore.new(
+        Matter::Storage::YamlFile.new(File.join(@storage_directory, CONTROLLER_STATE_FILE)))
     end
 
     def self.parse(argv : Array(String)) : {Context, Array(String)}
