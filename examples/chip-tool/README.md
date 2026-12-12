@@ -100,6 +100,10 @@ Datastore access can also inspect the Anchor node and Datastore status:
 ./bin/chip-tool-crystal jointfabricdatastore add-admin 0xA102 "Second administrator" 0xFFF1 @/secure/admin-icac.der 0xA101 1
 ./bin/chip-tool-crystal jointfabricdatastore update-admin 0xA102 "Updated administrator" null 0xA101 1
 ./bin/chip-tool-crystal jointfabricdatastore remove-admin 0xA102 0xA101 1
+./bin/chip-tool-crystal jointfabricdatastore add-pending-node 0xB101 "Kitchen switch" 0xA101 1
+./bin/chip-tool-crystal jointfabricdatastore refresh-node 0xB101 0xA101 1
+./bin/chip-tool-crystal jointfabricdatastore update-node 0xB101 "Dining switch" 0xA101 1
+./bin/chip-tool-crystal jointfabricdatastore remove-node 0xB101 0xA101 1
 ```
 
 These commands use the selected controller fabric and its CASE credentials.
@@ -139,4 +143,9 @@ or `null`, Datastore node ID, and endpoint ID. `remove-admin` takes
 administrator node ID, Datastore node ID, and endpoint ID. The CLI reads
 ICAC bytes from a file and prints only the command result; protect the file
 with host filesystem permissions.
+The node commands add a pending NodeList entry, request a live refresh,
+update its friendly name, or remove it. Each takes the target node ID followed
+by the Datastore node ID and endpoint ID; `add-pending-node` and `update-node`
+take a required friendly name between them. `refresh-node` requires the
+target device to be reachable with the Administrator's operational credentials.
 

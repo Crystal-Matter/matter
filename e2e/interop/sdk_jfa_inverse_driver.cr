@@ -486,8 +486,11 @@ module SdkJfaInverseDriver
       if initial_nodes.any?(&.node_id.==(TEST_NODE_ID))
         raise Matter::ProtocolError.new("SDK Datastore test NodeID already exists")
       end
-      invoke_datastore(im, session, peer, SdkDatastore::CMD_ADD_PENDING_NODE,
-        SdkDatastore::AddPendingNodeRequest.new(TEST_NODE_ID, "Crystal pending node").to_slice)
+      unless ChipTool::Commands::JointFabric.run_node_command(chip_context, "add-pending-node",
+               [TEST_NODE_ID.to_s, "Crystal pending node", SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s],
+               IO::Memory.new) == 0
+        raise Matter::ProtocolError.new("Crystal chip-tool could not add an SDK JFA pending node")
+      end
       added_node = node_list(im, session, peer).find(&.node_id.==(TEST_NODE_ID)) ||
                    raise Matter::ProtocolError.new("SDK Datastore AddPendingNode did not update NodeList")
       unless added_node.friendly_name == "Crystal pending node" &&
@@ -502,16 +505,21 @@ module SdkJfaInverseDriver
       unless cli_node_list.to_s.includes?("NodeID: 0x#{TEST_NODE_ID.to_s(16)}, FriendlyName: Crystal pending node, State: Pending")
         raise Matter::ProtocolError.new("Crystal chip-tool decoded different SDK JFA NodeList fields")
       end
-      invoke_datastore(im, session, peer, SdkDatastore::CMD_UPDATE_NODE,
-        SdkDatastore::UpdateNodeRequest.new(TEST_NODE_ID, "Crystal pending node updated").to_slice)
+      unless ChipTool::Commands::JointFabric.run_node_command(chip_context, "update-node",
+               [TEST_NODE_ID.to_s, "Crystal pending node updated", SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s],
+               IO::Memory.new) == 0
+        raise Matter::ProtocolError.new("Crystal chip-tool could not update an SDK JFA pending node")
+      end
       updated_node = node_list(im, session, peer).find(&.node_id.==(TEST_NODE_ID)) ||
                      raise Matter::ProtocolError.new("SDK Datastore UpdateNode removed the node")
       unless updated_node.friendly_name == "Crystal pending node updated" &&
              updated_node.commissioning_status_entry.state == SdkDatastore::DatastoreStateEnum::Pending
         raise Matter::ProtocolError.new("SDK Datastore UpdateNode did not preserve pending state")
       end
-      invoke_datastore(im, session, peer, SdkDatastore::CMD_REMOVE_NODE,
-        SdkDatastore::RemoveNodeRequest.new(TEST_NODE_ID).to_slice)
+      unless ChipTool::Commands::JointFabric.run_node_command(chip_context, "remove-node",
+               [TEST_NODE_ID.to_s, SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s], IO::Memory.new) == 0
+        raise Matter::ProtocolError.new("Crystal chip-tool could not remove an SDK JFA pending node")
+      end
       final_nodes = node_list(im, session, peer)
       if final_nodes.any?(&.node_id.==(TEST_NODE_ID)) ||
          final_nodes.map(&.node_id).sort! != initial_nodes.map(&.node_id).sort!
@@ -588,10 +596,15 @@ module SdkJfaInverseDriver
       if initial_endpoints.any?(&.node_id.==(TEST_LIVE_NODE_ID))
         raise Matter::ProtocolError.new("SDK Datastore live NodeID already has endpoints")
       end
-      invoke_datastore(im, session, peer, SdkDatastore::CMD_ADD_PENDING_NODE,
-        SdkDatastore::AddPendingNodeRequest.new(TEST_LIVE_NODE_ID, "Crystal live switch").to_slice)
-      invoke_datastore(im, session, peer, SdkDatastore::CMD_REFRESH_NODE,
-        SdkDatastore::RefreshNodeRequest.new(TEST_LIVE_NODE_ID).to_slice)
+      unless ChipTool::Commands::JointFabric.run_node_command(chip_context, "add-pending-node",
+               [TEST_LIVE_NODE_ID.to_s, "Crystal live switch", SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s],
+               IO::Memory.new) == 0
+        raise Matter::ProtocolError.new("Crystal chip-tool could not add the live SDK JFA node")
+      end
+      unless ChipTool::Commands::JointFabric.run_node_command(chip_context, "refresh-node",
+               [TEST_LIVE_NODE_ID.to_s, SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s], IO::Memory.new) == 0
+        raise Matter::ProtocolError.new("Crystal chip-tool could not refresh the live SDK JFA node")
+      end
       deadline = Time.instant + 120.seconds
       loop do
         live_node = node_list(im, session, peer).find(&.node_id.==(TEST_LIVE_NODE_ID))
@@ -991,8 +1004,10 @@ module SdkJfaInverseDriver
       end
       puts "PASS: Crystal controller observed SDK JFA ACL add on a live switch and cleared the Datastore entry"
 
-      invoke_datastore(im, session, peer, SdkDatastore::CMD_REMOVE_NODE,
-        SdkDatastore::RemoveNodeRequest.new(TEST_LIVE_NODE_ID).to_slice)
+      unless ChipTool::Commands::JointFabric.run_node_command(chip_context, "remove-node",
+               [TEST_LIVE_NODE_ID.to_s, SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s], IO::Memory.new) == 0
+        raise Matter::ProtocolError.new("Crystal chip-tool could not remove the live SDK JFA node")
+      end
       if node_list(im, session, peer).map(&.node_id).sort! != initial_nodes.map(&.node_id).sort!
         raise Matter::ProtocolError.new("SDK Datastore live-node cleanup did not restore baseline NodeList")
       end

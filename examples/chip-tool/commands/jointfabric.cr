@@ -2,7 +2,7 @@ require "../registry"
 
 module ChipTool
   module Commands
-    # Joint Fabric Datastore inspection and administrator/group/key set maintenance.
+    # Joint Fabric Datastore inspection and administrator/node/group/key set maintenance.
     # Mutating JCM operations require separate trust and user-consent inputs.
     module JointFabric
       extend self
@@ -31,6 +31,11 @@ module ChipTool
         {"add-admin", "update-admin", "remove-admin"}.each do |action|
           Registry.register("jointfabricdatastore", action, "#{action} on the Joint Fabric Datastore") do |ctx, args|
             run_admin_command(ctx, action, args)
+          end
+        end
+        {"add-pending-node", "refresh-node", "update-node", "remove-node"}.each do |action|
+          Registry.register("jointfabricdatastore", action, "#{action} on the Joint Fabric Datastore") do |ctx, args|
+            run_node_command(ctx, action, args)
           end
         end
       end
@@ -152,6 +157,47 @@ module ChipTool
         else
           request = Datastore::RemoveAdminRequest.new(admin_node_id)
           DatastoreInvocation.new(Datastore::CMD_REMOVE_ADMIN, request.to_slice, node_id, endpoint_id)
+        end
+      end
+
+      def run_node_command(ctx : Context, action : String, args : Array(String), output : IO = STDOUT) : Int32
+        invocation = parse_node_command(action, args)
+        return 2 unless invocation
+        invoke_datastore(ctx, invocation, action)
+        output.puts "#{action}: OK"
+        0
+      end
+
+      def parse_node_command(action : String, args : Array(String)) : DatastoreInvocation?
+        expected = case action
+                   when "add-pending-node", "update-node" then 4
+                   when "refresh-node", "remove-node"     then 3
+                   else                                        0
+                   end
+        unless expected > 0 && args.size == expected
+          fields = expected == 4 ? "<target-node-id> <friendly-name>" : "<target-node-id>"
+          STDERR.puts "Usage: jointfabricdatastore #{action} #{fields} <datastore-node-id> <endpoint-id>"
+          return
+        end
+
+        target_node_id = parse_u64(args[0]) || raise ArgumentError.new("invalid target-node-id: #{args[0]}")
+        node_id = parse_u64(args[-2]) || raise ArgumentError.new("invalid datastore-node-id: #{args[-2]}")
+        endpoint_id = parse_required_u16(args[-1], "endpoint-id")
+        case action
+        when "add-pending-node"
+          raise ArgumentError.new("add-pending-node requires a friendly name") if args[1] == "null"
+          request = Datastore::AddPendingNodeRequest.new(target_node_id, args[1])
+          DatastoreInvocation.new(Datastore::CMD_ADD_PENDING_NODE, request.to_slice, node_id, endpoint_id)
+        when "refresh-node"
+          request = Datastore::RefreshNodeRequest.new(target_node_id)
+          DatastoreInvocation.new(Datastore::CMD_REFRESH_NODE, request.to_slice, node_id, endpoint_id)
+        when "update-node"
+          raise ArgumentError.new("update-node requires a friendly name") if args[1] == "null"
+          request = Datastore::UpdateNodeRequest.new(target_node_id, args[1])
+          DatastoreInvocation.new(Datastore::CMD_UPDATE_NODE, request.to_slice, node_id, endpoint_id)
+        else
+          request = Datastore::RemoveNodeRequest.new(target_node_id)
+          DatastoreInvocation.new(Datastore::CMD_REMOVE_NODE, request.to_slice, node_id, endpoint_id)
         end
       end
 

@@ -16,6 +16,44 @@ private def joint_fabric_attribute_report(endpoint_id : UInt16, cluster_id : UIn
 end
 
 describe ChipTool::Commands::JointFabric do
+  it "encodes typed Datastore node lifecycle commands" do
+    add = JfCli.parse_node_command("add-pending-node", ["0xB101", "Kitchen switch", "0xA101", "1"]) ||
+          raise Matter::ProtocolError.new("add-pending-node argument parsing failed")
+    add.command_id.should eq(Jfd::CMD_ADD_PENDING_NODE)
+    add.node_id.should eq(0xA101_u64)
+    add.endpoint_id.should eq(1_u16)
+    added = Jfd::AddPendingNodeRequest.from_slice(add.fields)
+    added.node_id.should eq(0xB101_u64)
+    added.friendly_name.should eq("Kitchen switch")
+
+    refresh = JfCli.parse_node_command("refresh-node", ["0xB101", "0xA101", "1"]) ||
+              raise Matter::ProtocolError.new("refresh-node argument parsing failed")
+    refresh.command_id.should eq(Jfd::CMD_REFRESH_NODE)
+    Jfd::RefreshNodeRequest.from_slice(refresh.fields).node_id.should eq(0xB101_u64)
+
+    update = JfCli.parse_node_command("update-node", ["0xB101", "Dining switch", "0xA101", "1"]) ||
+             raise Matter::ProtocolError.new("update-node argument parsing failed")
+    update.command_id.should eq(Jfd::CMD_UPDATE_NODE)
+    updated = Jfd::UpdateNodeRequest.from_slice(update.fields)
+    updated.node_id.should eq(0xB101_u64)
+    updated.friendly_name.should eq("Dining switch")
+
+    remove = JfCli.parse_node_command("remove-node", ["0xB101", "0xA101", "1"]) ||
+             raise Matter::ProtocolError.new("remove-node argument parsing failed")
+    remove.command_id.should eq(Jfd::CMD_REMOVE_NODE)
+    Jfd::RemoveNodeRequest.from_slice(remove.fields).node_id.should eq(0xB101_u64)
+  end
+
+  it "rejects invalid node lifecycle arguments before CASE" do
+    JfCli.parse_node_command("add-pending-node", ["0xB101"]).should be_nil
+    expect_raises(ArgumentError, /invalid target-node-id/) do
+      JfCli.parse_node_command("remove-node", ["bad", "0xA101", "1"])
+    end
+    expect_raises(ArgumentError, /requires a friendly name/) do
+      JfCli.parse_node_command("update-node", ["0xB101", "null", "0xA101", "1"])
+    end
+  end
+
   it "encodes typed Datastore administrator lifecycle commands from an ICAC file" do
     icac_path = File.join(Dir.tempdir, "matter-jfd-icac-#{Random::Secure.hex(8)}")
     icac = Bytes[0x30_u8, 0x02_u8, 0x01_u8, 0x00_u8]
