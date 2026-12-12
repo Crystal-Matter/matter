@@ -167,7 +167,7 @@ module SdkJfcJcmDriver
     end
   end
 
-  private def completed_handoff_lookup(exchange_path : String, b_command_path : String,
+  private def completed_handoff_lookup(exchange_path : String,
                                        client : Matter::Controller::Client,
                                        fabric : Matter::Controller::FabricInfo,
                                        b_peer : Socket::IPAddress) : Matter::Controller::JointCommissioning::Workflow::HandoffResultLookup
@@ -177,19 +177,21 @@ module SdkJfcJcmDriver
       # joined A fabric over fresh CASE before promoting A's pending handoff.
       session = Matter::Controller::Pairing::CasePairing.new.pair(client, b_peer, fabric,
         peer_node_id: B_JOINED_ID, timeout: OPERATION_TIMEOUT)
+      im = Matter::Controller::ImClient.new(client, OPERATION_TIMEOUT)
       index = Matter::Controller::JointCommissioning.read_administrator_fabric_index(
-        Matter::Controller::ImClient.new(client, OPERATION_TIMEOUT), session, b_peer, JFA_ENDPOINT)
+        im, session, b_peer, JFA_ENDPOINT)
       unless index == JOINED_ADMIN_FABRIC_INDEX
         raise Matter::AuthenticationError.new("B has not committed the joined Administrator fabric")
       end
-      identity = command(b_command_path, MatterJointFabricAdministrator::Device::CommandRequest.new(
-        "inspect-anchor-identity", B_JOINED_ID, nonce: nonce))
-      unless identity.status == "ok" && identity.nonce == nonce &&
-             identity.inspected_node_id == B_JOINED_ID &&
-             identity.inspected_fabric_count == 2 &&
-             identity.inspected_administrator_fabric_index == JOINED_ADMIN_FABRIC_INDEX &&
-             identity.inspected_cross_signed_icac == certificate
-        raise Matter::AuthenticationError.new("B's durable joined identity differs from the Anchor exchange")
+      report = im.read_attribute(session: session, peer: b_peer,
+        endpoint_id: Matter::Node::ROOT_ENDPOINT_ID,
+        cluster_id: Matter::Cluster::OperationalCredentials::CLUSTER_ID,
+        attribute_id: Matter::Cluster::OperationalCredentials::ATTR_NOCS)
+      data = report.attribute_reports.as(Array(Matter::InteractionModel::AttributeReportIB))
+        .first.attribute_data.as(Matter::InteractionModel::AttributeDataIB).data.as(TLV::Any)
+      nocs = Array(Matter::Cluster::OperationalCredentials::Tlv::NOC).from_tlv(data.to_slice)
+      unless nocs.find(&.fabric_index.==(index)).try(&.icac) == certificate
+        raise Matter::AuthenticationError.new("B's CASE-visible cross-ICAC differs from the Anchor exchange")
       end
       Matter::Controller::JointCommissioning::Workflow::HandoffResult.new(nonce, certificate)
         .as(Matter::Controller::JointCommissioning::Workflow::HandoffResult?)
@@ -255,9 +257,7 @@ module SdkJfcJcmDriver
       consent = ENV["MATTER_JCM_TEST_CONSENT"]? != "deny"
       resuming = ENV["MATTER_JCM_TEST_RESUME_AFTER_COMPLETE"]? == "1"
       handoff_lookup = if resuming
-                         b_command_path = ENV["MATTER_JCM_TEST_B_COMMAND_PATH"]? ||
-                                          raise Matter::ConfigurationError.new("B command path is required for JCM recovery")
-                         completed_handoff_lookup(exchange_path, b_command_path, client, fabric, b_peer)
+                         completed_handoff_lookup(exchange_path, client, fabric, b_peer)
                        end
       workflow = Matter::Controller::JointCommissioning::Workflow.new(
         state_store, fabric.fabric_id, fabric.root_public_key, fabric.controller_node_id,

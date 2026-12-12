@@ -318,7 +318,6 @@ def run(args):
             recovering_env = crystal_dcl_env.copy()
             recovering_env["MATTER_JCM_TEST_SKIP_ANCHOR_COMMISSION"] = "1"
             recovering_env["MATTER_JCM_TEST_RESUME_AFTER_COMPLETE"] = "1"
-            recovering_env["MATTER_JCM_TEST_B_COMMAND_PATH"] = str(b_command)
             run_command([str(args.driver), "commission", str(bootstrap), a_code, b_code,
                          str(b_root), str(a_exchange), str(a_command), str(cross_icac),
                          "5540", "5541"], logs / "crystal-jcm-post-complete-recovered.log",
