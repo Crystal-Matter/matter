@@ -6,15 +6,16 @@ require "base64"
 module SdkJfcJcmDriver
   extend self
 
-  A_FABRIC_ID       = 0xA100_u64
-  A_CONTROLLER_ID   = 0xA101_u64
-  A_ANCHOR_ID       = 0xA102_u64
-  B_JOINED_ID       = 0xA103_u64
-  A_VENDOR_ID       = 0xFFF1_u16
-  JFA_ENDPOINT      =      1_u16
-  OPERATION_TIMEOUT = 90.seconds
-  SDK_PAA_CERT      = "credentials/development/paa-root-certs/Chip-Test-PAA-FFF1-Cert.der"
-  SDK_CD_CERT_GLOB  = "credentials/development/cd-certs/CSA_Matter_CD_Signing_Key_*.cert.der"
+  A_FABRIC_ID               = 0xA100_u64
+  A_CONTROLLER_ID           = 0xA101_u64
+  A_ANCHOR_ID               = 0xA102_u64
+  B_JOINED_ID               = 0xA103_u64
+  A_VENDOR_ID               = 0xFFF1_u16
+  JFA_ENDPOINT              =      1_u16
+  OPERATION_TIMEOUT         = 90.seconds
+  SDK_PAA_CERT              = "credentials/development/paa-root-certs/Chip-Test-PAA-FFF1-Cert.der"
+  SDK_CD_CERT_GLOB          = "credentials/development/cd-certs/CSA_Matter_CD_Signing_Key_*.cert.der"
+  JOINED_ADMIN_FABRIC_INDEX = 2_u8
 
   private def sdk_attestation_trust(sdk_root : String) : Matter::Controller::AttestationTrustStore
     trust = Matter::Controller::AttestationTrustStore.matter_test_fixture
@@ -54,6 +55,43 @@ module SdkJfcJcmDriver
     key = Matter::Crypto::MatterCertificate.public_key_from_tlv(icac)
     Matter::Crypto::Pkcs10.verify(csr, key)
     puts "SDK CSR signature and commissioned ICAC public key verified"
+  end
+
+  def inspect_interrupted(state_path : String) : Nil
+    state_store = store(state_path)
+    begin
+      state = state_store.load
+      fabric = state.fabric || raise Matter::ConfigurationError.new("A Anchor fabric is unavailable")
+      if state.nodes_for(fabric.fabric_id, fabric.root_public_key,
+           fabric.controller_node_id).has_key?(B_JOINED_ID)
+        raise Matter::CommissioningError.new("Interrupted JCM recorded B as commissioned")
+      end
+      handoffs = state.pending_handoffs.select do |entry|
+        entry.fabric_id == fabric.fabric_id &&
+          entry.root_public_key == fabric.root_public_key &&
+          entry.controller_node_id == fabric.controller_node_id &&
+          entry.node_id == B_JOINED_ID
+      end
+      if handoffs.size != 1 || handoffs.first.nonce.empty?
+        raise Matter::CommissioningError.new("Interrupted JCM lost its durable pending handoff")
+      end
+
+      pending_id = "pending-#{fabric.fabric_id.to_s(16)}-#{fabric.root_public_key.hexstring}-#{fabric.controller_node_id.to_s(16)}"
+      pending_document = state_store.backend.read(Matter::Controller::JointCommissioning::Workflow::COLLECTION, pending_id) ||
+                         raise Matter::CommissioningError.new("Interrupted JCM lost its durable pending registration")
+      pending = Matter::Controller::JointCommissioning::PendingRegistration.from_document(pending_document)
+      if pending.fabric_id != fabric.fabric_id ||
+         pending.root_public_key != fabric.root_public_key ||
+         pending.controller_node_id != fabric.controller_node_id ||
+         pending.node_id != B_JOINED_ID ||
+         pending.handoff_nonce != handoffs.first.nonce ||
+         pending.completion_acknowledged? || pending.icac.size > 0
+        raise Matter::CommissioningError.new("Interrupted JCM changed its durable pending registration")
+      end
+    ensure
+      state_store.backend.close if state_store.backend.open?
+    end
+    puts "PASS: interrupted SDK JFC handoff remains pending without a commissioned B node"
   end
 
   private def command(path : String, request : MatterJointFabricAdministrator::Device::CommandRequest) : MatterJointFabricAdministrator::Device::CommandResult
@@ -112,6 +150,40 @@ module SdkJfcJcmDriver
     end
   end
 
+  private def completed_handoff_lookup(client : Matter::Controller::Client,
+                                       fabric : Matter::Controller::FabricInfo,
+                                       b_peer : Socket::IPAddress) : Matter::Controller::JointCommissioning::Workflow::HandoffResultLookup
+    ->(nonce : String) {
+      # The cross-ICAC is stored by B's host, not in its NOCs attribute: the
+      # latter carries B's operational signing chain. Require fresh A-fabric
+      # CASE and the joined Administrator index before accepting B's durable
+      # host witness for nonce-bound validation by resume_pending.
+      session = Matter::Controller::Pairing::CasePairing.new.pair(client, b_peer, fabric,
+        peer_node_id: B_JOINED_ID, timeout: OPERATION_TIMEOUT)
+      im = Matter::Controller::ImClient.new(client, OPERATION_TIMEOUT)
+      index = Matter::Controller::JointCommissioning.read_administrator_fabric_index(
+        im, session, b_peer, JFA_ENDPOINT)
+      unless index == JOINED_ADMIN_FABRIC_INDEX
+        raise Matter::AuthenticationError.new("B has not committed the joined Administrator fabric")
+      end
+      report = im.read_attribute(session: session, peer: b_peer,
+        endpoint_id: Matter::Node::ROOT_ENDPOINT_ID,
+        cluster_id: Matter::Cluster::OperationalCredentials::CLUSTER_ID,
+        attribute_id: Matter::Cluster::OperationalCredentials::ATTR_NOCS)
+      data = report.attribute_reports.as(Array(Matter::InteractionModel::AttributeReportIB))
+        .first.attribute_data.as(Matter::InteractionModel::AttributeDataIB).data.as(TLV::Any)
+      nocs = Array(Matter::Cluster::OperationalCredentials::Tlv::NOC).from_tlv(data.to_slice)
+      unless nocs.any?(&.fabric_index.==(index))
+        raise Matter::AuthenticationError.new("B's joined operational credentials are unavailable over CASE")
+      end
+      witness_path = ENV["MATTER_JCM_TEST_RECOVERY_ICAC_PATH"]? ||
+                     raise Matter::ConfigurationError.new("B's durable cross-ICAC witness path is unavailable")
+      certificate = File.read(witness_path).to_slice.dup
+      Matter::Controller::JointCommissioning::Workflow::HandoffResult.new(nonce, certificate)
+        .as(Matter::Controller::JointCommissioning::Workflow::HandoffResult?)
+    }
+  end
+
   def commission(state_path : String, a_code : String, b_code : String,
                  b_root_path : String, exchange_path : String, command_path : String,
                  result_path : String, a_port : Int32, b_port : Int32,
@@ -160,19 +232,26 @@ module SdkJfcJcmDriver
         result = command(command_path, MatterJointFabricAdministrator::Device::CommandRequest.new(
           "finalize-commissioning", node_id, fabric_id: selected.fabric_id,
           root_public_key: selected.root_public_key, nonce: nonce, jcm: true,
-          trusted_icac_public_key_b: key, peer_admin_jfa_endpoint_id: endpoint))
+          trusted_icac_public_key_b: key, peer_admin_jfa_endpoint_id: endpoint,
+          interrupt_after_jcm_add_icac: ENV["MATTER_JCM_TEST_INTERRUPT_AFTER_ADD_ICAC"]? == "1",
+          interrupt_after_jcm_commissioning_complete: ENV["MATTER_JCM_TEST_INTERRUPT_AFTER_COMPLETE"]? == "1"))
         unless result.status == "ok" && result.nonce == nonce
           raise Matter::CommissioningError.new("Anchor completion failed: #{result.error}")
         end
         result.certificate || raise Matter::CommissioningError.new("Anchor handoff omitted cross-ICAC")
       end
       consent = ENV["MATTER_JCM_TEST_CONSENT"]? != "deny"
+      resuming = ENV["MATTER_JCM_TEST_RESUME_AFTER_COMPLETE"]? == "1"
+      handoff_lookup = if resuming
+                         completed_handoff_lookup(client, fabric, b_peer)
+                       end
       workflow = Matter::Controller::JointCommissioning::Workflow.new(
         state_store, fabric.fabric_id, fabric.root_public_key, fabric.controller_node_id,
         1_u8, JFA_ENDPOINT, "SDK-owned joining Administrator", 1_u16, 1_u16, 3_u64, trust,
         ->(_im : Matter::Controller::ImClient, _session : Matter::Session::SecureContext, _peer : Socket::IPAddress, _joiner : Matter::Controller::JointCommissioning::VerifiedJoiner) { true },
         ->(_joiner : Matter::Controller::JointCommissioning::VerifiedJoiner) { consent },
         registrar.callback, anchor_exchange, client: client, anchor_finalize: anchor_finalize,
+        handoff_result: handoff_lookup,
         node_list_check: registrar.node_list_check,
         attestation_verifier: Matter::Controller::DeviceAttestationVerifier.new(attestation_trust))
       if !consent
@@ -190,7 +269,34 @@ module SdkJfcJcmDriver
         end
         raise Matter::CommissioningError.new("Joint Commissioning succeeded without consent")
       end
-      workflow.commission(B_JOINED_ID, b_code, b_peer, defer_completion: true)
+      if ENV["MATTER_JCM_TEST_INTERRUPT_AFTER_ADD_ICAC"]? == "1" ||
+         ENV["MATTER_JCM_TEST_INTERRUPT_AFTER_COMPLETE"]? == "1"
+        post_complete = ENV["MATTER_JCM_TEST_INTERRUPT_AFTER_COMPLETE"]? == "1"
+        begin
+          workflow.commission(B_JOINED_ID, b_code, b_peer, defer_completion: true)
+        rescue ex : Matter::CommissioningError
+          expected = post_complete ? "Injected lost JCM result after CommissioningComplete" : "Injected interruption after JCM AddICAC"
+          unless ex.message.to_s.includes?(expected)
+            raise ex
+          end
+          pending = workflow.hooks.pending ||
+                    raise Matter::CommissioningError.new("Interrupted JCM lost its pending registration")
+          if pending.completion_acknowledged? || pending.handoff_nonce.nil?
+            raise Matter::CommissioningError.new("Interrupted JCM was marked complete")
+          end
+          inspect_interrupted(state_path)
+          puts post_complete ? "PASS: SDK-backed JCM lost the result after CommissioningComplete" : "PASS: SDK-backed JCM interrupted after AddICAC and before CommissioningComplete"
+          return
+        end
+        raise Matter::CommissioningError.new("JCM completed despite the injected interruption")
+      end
+      if resuming
+        unless workflow.resume_pending
+          raise Matter::CommissioningError.new("Completed JCM did not recover its pending handoff")
+        end
+      else
+        workflow.commission(B_JOINED_ID, b_code, b_peer, defer_completion: true)
+      end
       cross_icac = workflow.stored_icac(B_JOINED_ID).as(Bytes)
       File.write(result_path, cross_icac)
       puts "B JCM CommissioningComplete acknowledged with cross-ICAC"
@@ -265,12 +371,14 @@ when "setup"
   SdkJfcJcmDriver.setup(ARGV[0], ARGV[1])
 when "verify-csr"
   SdkJfcJcmDriver.verify_csr(ARGV[0], ARGV[1])
+when "inspect-interrupted"
+  SdkJfcJcmDriver.inspect_interrupted(ARGV[0])
 when "commission"
   SdkJfcJcmDriver.commission(ARGV[0], ARGV[1], ARGV[2], ARGV[3], ARGV[4], ARGV[5],
     ARGV[6], ARGV[7].to_i, ARGV[8].to_i, ARGV[9]?)
 when "probe-dcl"
   SdkJfcJcmDriver.probe_dcl(ARGV[0], ARGV[1].to_i, ARGV[2], ARGV[3])
 else
-  STDERR.puts "Usage: sdk_jfc_jcm_driver {setup|verify-csr|commission|probe-dcl} ..."
+  STDERR.puts "Usage: sdk_jfc_jcm_driver {setup|verify-csr|inspect-interrupted|commission|probe-dcl} ..."
   exit 2
 end
