@@ -3,7 +3,8 @@ require "file_utils"
 module ChipTool
   # Command-line context: where the controller keeps its state and how long to
   # wait for devices. The controller state lives in one YAML store,
-  # `<storage_directory>/controller.yml`, shared by every command.
+  # `<storage_directory>/controller.yml`, shared by every command. Embedders
+  # can supply an existing StateStore and Client to share an active controller.
   class Context
     UNCOMPRESSED_P256_POINT_TAG = 0x04_u8
     DEFAULT_TIMEOUT             = 10.seconds
@@ -14,16 +15,19 @@ module ChipTool
     getter storage_directory : String
     getter timeout : Time::Span
     getter state_store : Matter::Controller::StateStore
+    getter client : Matter::Controller::Client?
 
     def case_pairing : Matter::Controller::Pairing::CasePairing
       Matter::Controller::Pairing::CasePairing.new(
         resumption_store: Matter::Session::Case::ResumptionStore.new(@state_store.backend))
     end
 
-    def initialize(@storage_directory : String, @timeout : Time::Span = DEFAULT_TIMEOUT)
+    def initialize(@storage_directory : String, @timeout : Time::Span = DEFAULT_TIMEOUT,
+                   state_store : Matter::Controller::StateStore? = nil,
+                   @client : Matter::Controller::Client? = nil)
       FileUtils.mkdir_p(@storage_directory)
-      backend = Matter::Storage::YamlFile.new(File.join(@storage_directory, CONTROLLER_STATE_FILE))
-      @state_store = Matter::Controller::StateStore.new(backend)
+      @state_store = state_store || Matter::Controller::StateStore.new(
+        Matter::Storage::YamlFile.new(File.join(@storage_directory, CONTROLLER_STATE_FILE)))
     end
 
     def self.parse(argv : Array(String)) : {Context, Array(String)}
