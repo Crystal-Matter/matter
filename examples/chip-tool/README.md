@@ -94,6 +94,9 @@ Datastore access can also inspect the Anchor node and Datastore status:
 ./bin/chip-tool-crystal jointfabricdatastore add-group 0x1234 "Kitchen lights" null null null view 0xA101 1
 ./bin/chip-tool-crystal jointfabricdatastore update-group 0x1234 "Kitchen and dining lights" null null null null 0xA101 1
 ./bin/chip-tool-crystal jointfabricdatastore remove-group 0x1234 0xA101 1
+./bin/chip-tool-crystal jointfabricdatastore add-key-set 0x1235 trust-first @/secure/epoch0.bin 2220000 null null null null 0xA101 1
+./bin/chip-tool-crystal jointfabricdatastore update-key-set 0x1235 trust-first @/secure/epoch0-next.bin 2220001 null null null null 0xA101 1
+./bin/chip-tool-crystal jointfabricdatastore remove-key-set 0x1235 0xA101 1
 ```
 
 These commands use the selected controller fabric and its CASE credentials.
@@ -117,4 +120,12 @@ for an unset optional field; an added group requires a friendly name and a
 permission. Permissions are `view`, `operate`, `manage`, or `administer`.
 `remove-group` takes group ID, node ID, and endpoint ID. Numeric IDs accept
 decimal or `0x` hex notation.
+The key set commands take key set ID, security policy (`trust-first`), three
+epoch key file/start time pairs, node ID, and endpoint ID. Prefix each binary
+key file path with `@`; each file must contain exactly 16 bytes. Use `null`
+for both members of an unused epoch pair. The first pair is required, start
+times must increase, and the third pair requires the second. The CLI reads
+keys from files so they are absent from shell command arguments and never
+prints key bytes. Protect the key files with host filesystem permissions.
+`remove-key-set` takes key set ID, node ID, and endpoint ID.
 

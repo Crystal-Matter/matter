@@ -16,6 +16,79 @@ private def joint_fabric_attribute_report(endpoint_id : UInt16, cluster_id : UIn
 end
 
 describe ChipTool::Commands::JointFabric do
+  it "encodes typed Datastore key set lifecycle commands from binary key files" do
+    key_path = File.join(Dir.tempdir, "matter-jfd-key-#{Random::Secure.hex(8)}")
+    File.write(key_path, Bytes.new(Jfd::EPOCH_KEY_BYTES, 0x31_u8))
+    begin
+      args = ["0x1235", "trust-first", "@#{key_path}", "2220000", "null", "null", "null", "null",
+              "0xA101", "1"]
+      add = JfCli.parse_key_set_command("add-key-set", args) ||
+            raise Matter::ProtocolError.new("add-key-set argument parsing failed")
+      add.command_id.should eq(Jfd::CMD_ADD_KEY_SET)
+      add.node_id.should eq(0xA101_u64)
+      add.endpoint_id.should eq(1_u16)
+      added = Jfd::AddKeySetRequest.from_slice(add.fields).group_key_set
+      added.group_key_set_id.should eq(0x1235_u16)
+      added.group_key_security_policy.should eq(Jfd::DatastoreGroupKeySecurityPolicyEnum::TrustFirst)
+      added.epoch_key0.should eq(Bytes.new(Jfd::EPOCH_KEY_BYTES, 0x31_u8))
+      added.epoch_start_time0.should eq(2_220_000_u64)
+      added.epoch_key1.should be_nil
+
+      update = JfCli.parse_key_set_command("update-key-set", args) ||
+               raise Matter::ProtocolError.new("update-key-set argument parsing failed")
+      update.command_id.should eq(Jfd::CMD_UPDATE_KEY_SET)
+      Jfd::UpdateKeySetRequest.from_slice(update.fields).group_key_set.should eq(added)
+
+      complete_args = args.dup
+      complete_args[4] = "@#{key_path}"
+      complete_args[5] = "2220001"
+      complete_args[6] = "@#{key_path}"
+      complete_args[7] = "2220002"
+      complete = JfCli.parse_key_set_command("update-key-set", complete_args) ||
+                 raise Matter::ProtocolError.new("three-epoch key set parsing failed")
+      complete_set = Jfd::UpdateKeySetRequest.from_slice(complete.fields).group_key_set
+      complete_set.epoch_key1.should eq(Bytes.new(Jfd::EPOCH_KEY_BYTES, 0x31_u8))
+      complete_set.epoch_start_time1.should eq(2_220_001_u64)
+      complete_set.epoch_key2.should eq(Bytes.new(Jfd::EPOCH_KEY_BYTES, 0x31_u8))
+      complete_set.epoch_start_time2.should eq(2_220_002_u64)
+
+      remove = JfCli.parse_key_set_command("remove-key-set", ["0x1235", "0xA101", "1"]) ||
+               raise Matter::ProtocolError.new("remove-key-set argument parsing failed")
+      remove.command_id.should eq(Jfd::CMD_REMOVE_KEY_SET)
+      Jfd::RemoveKeySetRequest.from_slice(remove.fields).group_key_set_id.should eq(0x1235_u16)
+    ensure
+      File.delete(key_path) if File.exists?(key_path)
+    end
+  end
+
+  it "rejects malformed key files and incomplete epoch pairs before CASE" do
+    key_path = File.join(Dir.tempdir, "matter-jfd-key-#{Random::Secure.hex(8)}")
+    File.write(key_path, Bytes.new(Jfd::EPOCH_KEY_BYTES - 1, 0x31_u8))
+    begin
+      args = ["0x1235", "trust-first", "@#{key_path}", "2220000", "null", "null", "null", "null",
+              "0xA101", "1"]
+      expect_raises(ArgumentError, /file must contain/) do
+        JfCli.parse_key_set_command("add-key-set", args)
+      end
+      File.write(key_path, Bytes.new(Jfd::EPOCH_KEY_BYTES, 0x31_u8))
+      expect_raises(ArgumentError, /matching start time/) do
+        JfCli.parse_key_set_command("add-key-set", args.tap { |items| items[4] = "@#{key_path}" })
+      end
+      expect_raises(ArgumentError, /must increase/) do
+        JfCli.parse_key_set_command("add-key-set", args.tap { |items| items[5] = "2220000" })
+      end
+      expect_raises(ArgumentError, /epoch-key-2 requires epoch-key-1/) do
+        args[4] = "null"
+        args[5] = "null"
+        args[6] = "@#{key_path}"
+        args[7] = "2220002"
+        JfCli.parse_key_set_command("add-key-set", args)
+      end
+    ensure
+      File.delete(key_path) if File.exists?(key_path)
+    end
+  end
+
   it "encodes typed Joint Fabric Datastore group lifecycle commands" do
     add = JfCli.parse_group_command("add-group", ["0x1234", "Kitchen group", "12", "null", "null",
                                                   "view", "0xA101", "1"]) ||

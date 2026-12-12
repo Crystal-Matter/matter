@@ -2,14 +2,14 @@ require "../registry"
 
 module ChipTool
   module Commands
-    # Read-only Joint Fabric inspection. Mutating JCM operations require
-    # explicit trust and user-consent inputs, so they are separate workflows.
+    # Joint Fabric Datastore inspection and group/key set maintenance.
+    # Mutating JCM operations require separate trust and user-consent inputs.
     module JointFabric
       extend self
 
       alias Administrator = Matter::Cluster::JointFabricAdministrator
       alias Datastore = Matter::Cluster::JointFabricDatastore
-      record GroupInvocation, command_id : UInt32, fields : Bytes, node_id : UInt64, endpoint_id : UInt16
+      record DatastoreInvocation, command_id : UInt32, fields : Bytes, node_id : UInt64, endpoint_id : UInt16
 
       def register : Nil
         Registry.register("jointfabricadministrator", "read", "Read AdministratorFabricIndex") do |ctx, args|
@@ -21,6 +21,11 @@ module ChipTool
         {"add-group", "update-group", "remove-group"}.each do |action|
           Registry.register("jointfabricdatastore", action, "#{action} on the Joint Fabric Datastore") do |ctx, args|
             run_group_command(ctx, action, args)
+          end
+        end
+        {"add-key-set", "update-key-set", "remove-key-set"}.each do |action|
+          Registry.register("jointfabricdatastore", action, "#{action} on the Joint Fabric Datastore") do |ctx, args|
+            run_key_set_command(ctx, action, args)
           end
         end
       end
@@ -92,7 +97,61 @@ module ChipTool
         0
       end
 
-      def parse_group_command(action : String, args : Array(String)) : GroupInvocation?
+      def run_key_set_command(ctx : Context, action : String, args : Array(String), output : IO = STDOUT) : Int32
+        invocation = parse_key_set_command(action, args)
+        return 2 unless invocation
+        invoke_datastore(ctx, invocation, action)
+        output.puts "#{action}: OK"
+        0
+      end
+
+      def parse_key_set_command(action : String, args : Array(String)) : DatastoreInvocation?
+        expected = action == "remove-key-set" ? 3 : 10
+        unless {"add-key-set", "update-key-set", "remove-key-set"}.includes?(action) && args.size == expected
+          fields = action == "remove-key-set" ? "<key-set-id>" : "<key-set-id> <trust-first> <epoch-key-0-file> <epoch-time-0> <epoch-key-1-file|null> <epoch-time-1|null> <epoch-key-2-file|null> <epoch-time-2|null>"
+          STDERR.puts "Usage: jointfabricdatastore #{action} #{fields} <node-id> <endpoint-id>"
+          return
+        end
+
+        key_set_id = parse_required_u16(args[0], "key-set-id")
+        node_id = parse_u64(args[-2]) || raise ArgumentError.new("invalid node-id: #{args[-2]}")
+        endpoint_id = parse_required_u16(args[-1], "endpoint-id")
+        if action == "remove-key-set"
+          request = Datastore::RemoveKeySetRequest.new(key_set_id)
+          return DatastoreInvocation.new(Datastore::CMD_REMOVE_KEY_SET, request.to_slice, node_id, endpoint_id)
+        end
+
+        unless args[1] == "trust-first"
+          raise ArgumentError.new("invalid key set security policy: #{args[1]}")
+        end
+        key0 = parse_epoch_key_file(args[2], "epoch-key-0") ||
+               raise ArgumentError.new("epoch-key-0 requires a binary file")
+        time0 = parse_nullable_u64(args[3], "epoch-time-0") ||
+                raise ArgumentError.new("epoch-time-0 is required")
+        raise ArgumentError.new("epoch-time-0 must be positive") if time0 == 0_u64
+        key1 = parse_epoch_key_file(args[4], "epoch-key-1")
+        time1 = parse_nullable_u64(args[5], "epoch-time-1")
+        key2 = parse_epoch_key_file(args[6], "epoch-key-2")
+        time2 = parse_nullable_u64(args[7], "epoch-time-2")
+        unless key1.nil? == time1.nil? && key2.nil? == time2.nil?
+          raise ArgumentError.new("each optional epoch key requires its matching start time")
+        end
+        raise ArgumentError.new("epoch-key-2 requires epoch-key-1") if key2 && key1.nil?
+        raise ArgumentError.new("epoch start times must increase") if (time1 && time1 <= time0) || (time1 && time2 && time2 <= time1)
+
+        key_set = Datastore::DatastoreGroupKeySetStruct.new(key_set_id,
+          Datastore::DatastoreGroupKeySecurityPolicyEnum::TrustFirst,
+          key0, time0, key1, time1, key2, time2)
+        if action == "add-key-set"
+          request = Datastore::AddKeySetRequest.new(key_set)
+          DatastoreInvocation.new(Datastore::CMD_ADD_KEY_SET, request.to_slice, node_id, endpoint_id)
+        else
+          request = Datastore::UpdateKeySetRequest.new(key_set)
+          DatastoreInvocation.new(Datastore::CMD_UPDATE_KEY_SET, request.to_slice, node_id, endpoint_id)
+        end
+      end
+
+      def parse_group_command(action : String, args : Array(String)) : DatastoreInvocation?
         expected = action == "remove-group" ? 3 : 8
         unless {"add-group", "update-group", "remove-group"}.includes?(action) && args.size == expected
           fields = case action
@@ -118,15 +177,15 @@ module ChipTool
           request = Datastore::AddGroupRequest.new(group_id, args[1],
             parse_nullable_u16(args[2], "key-set-id"), parse_nullable_u16(args[3], "group-cat"),
             parse_nullable_u16(args[4], "group-cat-version"), permission)
-          GroupInvocation.new(Datastore::CMD_ADD_GROUP, request.to_slice, node_id, endpoint_id)
+          DatastoreInvocation.new(Datastore::CMD_ADD_GROUP, request.to_slice, node_id, endpoint_id)
         when "update-group"
           request = Datastore::UpdateGroupRequest.new(group_id, nullable_string(args[1]),
             parse_nullable_u16(args[2], "key-set-id"), parse_nullable_u16(args[3], "group-cat"),
             parse_nullable_u16(args[4], "group-cat-version"), parse_permission(args[5]))
-          GroupInvocation.new(Datastore::CMD_UPDATE_GROUP, request.to_slice, node_id, endpoint_id)
+          DatastoreInvocation.new(Datastore::CMD_UPDATE_GROUP, request.to_slice, node_id, endpoint_id)
         else
           request = Datastore::RemoveGroupRequest.new(group_id)
-          GroupInvocation.new(Datastore::CMD_REMOVE_GROUP, request.to_slice, node_id, endpoint_id)
+          DatastoreInvocation.new(Datastore::CMD_REMOVE_GROUP, request.to_slice, node_id, endpoint_id)
         end
       end
 
@@ -158,7 +217,24 @@ module ChipTool
         value == "null" ? nil : parse_required_u16(value, name)
       end
 
-      private def invoke_datastore(ctx : Context, invocation : GroupInvocation, action : String) : Nil
+      private def parse_nullable_u64(value : String, name : String) : UInt64?
+        return if value == "null"
+        parse_u64(value) || raise ArgumentError.new("invalid #{name}: #{value}")
+      end
+
+      private def parse_epoch_key_file(value : String, name : String) : Bytes?
+        return if value == "null"
+        unless value.starts_with?("@") && value.size > 1
+          raise ArgumentError.new("#{name} must be an @path to a binary key file")
+        end
+        key = File.read(value[1..]).to_slice.dup
+        unless key.size == Datastore::EPOCH_KEY_BYTES
+          raise ArgumentError.new("#{name} file must contain #{Datastore::EPOCH_KEY_BYTES} bytes")
+        end
+        key
+      end
+
+      private def invoke_datastore(ctx : Context, invocation : DatastoreInvocation, action : String) : Nil
         store = ctx.state_store
         state = store.load
         fabric = state.fabric || raise Matter::CommissioningError.new("No controller fabric found; run `pairing code ...` first")

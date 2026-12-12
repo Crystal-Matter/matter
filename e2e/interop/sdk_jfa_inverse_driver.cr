@@ -361,8 +361,13 @@ module SdkJfaInverseDriver
       first_key_set = SdkDatastore::DatastoreGroupKeySetStruct.new(TEST_KEY_SET_ID,
         SdkDatastore::DatastoreGroupKeySecurityPolicyEnum::TrustFirst,
         Bytes.new(16, 0x11_u8), 2_220_000_u64, nil, nil, nil, nil)
-      invoke_datastore(im, session, peer, SdkDatastore::CMD_ADD_KEY_SET,
-        SdkDatastore::AddKeySetRequest.new(first_key_set).to_slice)
+      key_path = File.join(File.dirname(path), "sdk-jfa-test-epoch-key.bin")
+      File.write(key_path, first_key_set.epoch_key0.as(Bytes))
+      unless ChipTool::Commands::JointFabric.run_key_set_command(chip_context, "add-key-set",
+               [TEST_KEY_SET_ID.to_s, "trust-first", "@#{key_path}", "2220000",
+                "null", "null", "null", "null", SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s], IO::Memory.new) == 0
+        raise Matter::ProtocolError.new("Crystal chip-tool could not add an SDK JFA key set")
+      end
       added_key_set = key_set_list(im, session, peer).find(&.group_key_set_id.==(TEST_KEY_SET_ID)) ||
                       raise Matter::ProtocolError.new("SDK Datastore AddKeySet did not update GroupKeySetList")
       unless added_key_set == first_key_set
@@ -383,8 +388,12 @@ module SdkJfaInverseDriver
       rotated_key_set = SdkDatastore::DatastoreGroupKeySetStruct.new(TEST_KEY_SET_ID,
         SdkDatastore::DatastoreGroupKeySecurityPolicyEnum::TrustFirst,
         Bytes.new(16, 0x22_u8), 2_220_001_u64, nil, nil, nil, nil)
-      invoke_datastore(im, session, peer, SdkDatastore::CMD_UPDATE_KEY_SET,
-        SdkDatastore::UpdateKeySetRequest.new(rotated_key_set).to_slice)
+      File.write(key_path, rotated_key_set.epoch_key0.as(Bytes))
+      unless ChipTool::Commands::JointFabric.run_key_set_command(chip_context, "update-key-set",
+               [TEST_KEY_SET_ID.to_s, "trust-first", "@#{key_path}", "2220001",
+                "null", "null", "null", "null", SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s], IO::Memory.new) == 0
+        raise Matter::ProtocolError.new("Crystal chip-tool could not update an SDK JFA key set")
+      end
       updated_key_set = key_set_list(im, session, peer).find(&.group_key_set_id.==(TEST_KEY_SET_ID)) ||
                         raise Matter::ProtocolError.new("SDK Datastore UpdateKeySet removed the key set")
       unless updated_key_set == rotated_key_set
@@ -402,8 +411,11 @@ module SdkJfaInverseDriver
       unless cli_key_sets.to_s.includes?(expected_key_set)
         raise Matter::ProtocolError.new("Crystal chip-tool decoded different rotated SDK JFA GroupKeySetList metadata")
       end
-      invoke_datastore(im, session, peer, SdkDatastore::CMD_REMOVE_KEY_SET,
-        SdkDatastore::RemoveKeySetRequest.new(TEST_KEY_SET_ID).to_slice)
+      unless ChipTool::Commands::JointFabric.run_key_set_command(chip_context, "remove-key-set",
+               [TEST_KEY_SET_ID.to_s, SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s], IO::Memory.new) == 0
+        raise Matter::ProtocolError.new("Crystal chip-tool could not remove an SDK JFA key set")
+      end
+      File.delete(key_path)
       final_key_sets = key_set_list(im, session, peer)
       if final_key_sets.any?(&.group_key_set_id.==(TEST_KEY_SET_ID)) ||
          final_key_sets.map(&.group_key_set_id).sort! != initial_key_sets.map(&.group_key_set_id).sort!
