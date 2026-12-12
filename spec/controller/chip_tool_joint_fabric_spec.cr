@@ -82,4 +82,23 @@ describe ChipTool::Commands::JointFabric do
                "  GroupID: 0x1235, FriendlyName: Linked group, KeySetID: 2, GroupCAT: 3, GroupCATVersion: 4, Permission: Manage"
     ChipTool::Commands::JointFabric.format_group_list(value).should eq(expected)
   end
+
+  it "prints Datastore key set metadata without exposing epoch keys" do
+    complete = Jfd::DatastoreGroupKeySetStruct.new(10_u16,
+      Jfd::DatastoreGroupKeySecurityPolicyEnum::TrustFirst,
+      Bytes.new(16, 0xA1_u8), 123_u64,
+      Bytes.new(16, 0xB2_u8), 456_u64,
+      Bytes.new(16, 0xC3_u8), 789_u64)
+    nullable = Jfd::DatastoreGroupKeySetStruct.new(11_u16,
+      Jfd::DatastoreGroupKeySecurityPolicyEnum::TrustFirst,
+      nil, nil, nil, nil, nil, nil)
+    report = joint_fabric_attribute_report(1_u16, Jfd::CLUSTER_ID,
+      Jfd::ATTR_GROUP_KEY_SET_LIST, TLV::Any.from_slice([complete, nullable].to_tlv))
+    value = ChipTool::Commands::JointFabric.extract_attribute(report, 1_u16,
+      Jfd::CLUSTER_ID, Jfd::ATTR_GROUP_KEY_SET_LIST)
+    expected = "GroupKeySetList: 2 entries\n" +
+               "  KeySetID: 10, SecurityPolicy: TrustFirst, EpochKey0 bytes: 16, EpochStartTime0: 123, EpochKey1 bytes: 16, EpochStartTime1: 456, EpochKey2 bytes: 16, EpochStartTime2: 789\n" +
+               "  KeySetID: 11, SecurityPolicy: TrustFirst, EpochKey0 bytes: null, EpochStartTime0: null, EpochKey1 bytes: null, EpochStartTime1: null, EpochKey2 bytes: null, EpochStartTime2: null"
+    ChipTool::Commands::JointFabric.format_group_key_set_list(value).should eq(expected)
+  end
 end
