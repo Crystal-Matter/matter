@@ -53,5 +53,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: sdk-jfc-crystal-jfa-jcm-logs
-          path: tmp/interop-sdk-jfc/*.log
+          path: |
+            tmp/interop-sdk-jfc/*.log
+            tmp/interop-sdk-jfc/interrupted/*.log
           if-no-files-found: warn
