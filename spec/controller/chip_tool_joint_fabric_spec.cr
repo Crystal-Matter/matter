@@ -101,4 +101,25 @@ describe ChipTool::Commands::JointFabric do
                "  KeySetID: 11, SecurityPolicy: TrustFirst, EpochKey0 bytes: null, EpochStartTime0: null, EpochKey1 bytes: null, EpochStartTime1: null, EpochKey2 bytes: null, EpochStartTime2: null"
     ChipTool::Commands::JointFabric.format_group_key_set_list(value).should eq(expected)
   end
+
+  it "decodes and prints typed Datastore node key set delivery status" do
+    committed = Jfd::DatastoreNodeKeySetEntryStruct.new(0xA203_u64, 10_u16,
+      Jfd::DatastoreStatusEntryStruct.new(Jfd::DatastoreStateEnum::Committed,
+        123_u32, Jfd::NO_FAILURE_CODE))
+    pending = Jfd::DatastoreNodeKeySetEntryStruct.new(0xA204_u64, 11_u16,
+      Jfd::DatastoreStatusEntryStruct.new(Jfd::DatastoreStateEnum::Pending,
+        456_u32, Jfd::NO_FAILURE_CODE))
+    failed = Jfd::DatastoreNodeKeySetEntryStruct.new(0xA205_u64, 12_u16,
+      Jfd::DatastoreStatusEntryStruct.new(Jfd::DatastoreStateEnum::CommitFailed,
+        789_u32, 7_u8))
+    report = joint_fabric_attribute_report(1_u16, Jfd::CLUSTER_ID,
+      Jfd::ATTR_NODE_KEY_SET_LIST, TLV::Any.from_slice([committed, pending, failed].to_tlv))
+    value = ChipTool::Commands::JointFabric.extract_attribute(report, 1_u16,
+      Jfd::CLUSTER_ID, Jfd::ATTR_NODE_KEY_SET_LIST)
+    expected = "NodeKeySetList: 3 entries\n" +
+               "  NodeID: 0xa203, KeySetID: 10, State: Committed, Updated: 123, FailureCode: 0\n" +
+               "  NodeID: 0xa204, KeySetID: 11, State: Pending, Updated: 456, FailureCode: 0\n" +
+               "  NodeID: 0xa205, KeySetID: 12, State: CommitFailed, Updated: 789, FailureCode: 7"
+    ChipTool::Commands::JointFabric.format_node_key_set_list(value).should eq(expected)
+  end
 end
