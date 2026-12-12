@@ -71,7 +71,7 @@ module SdkJfcJcmDriver
           entry.controller_node_id == fabric.controller_node_id &&
           entry.node_id == B_JOINED_ID
       end
-      unless handoffs.size == 1 && !handoffs.first.nonce.empty?
+      if handoffs.size != 1 || handoffs.first.nonce.empty?
         raise Matter::CommissioningError.new("Interrupted JCM lost its durable pending handoff")
       end
 
@@ -79,12 +79,12 @@ module SdkJfcJcmDriver
       pending_document = state_store.backend.read(Matter::Controller::JointCommissioning::Workflow::COLLECTION, pending_id) ||
                          raise Matter::CommissioningError.new("Interrupted JCM lost its durable pending registration")
       pending = Matter::Controller::JointCommissioning::PendingRegistration.from_document(pending_document)
-      unless pending.fabric_id == fabric.fabric_id &&
-             pending.root_public_key == fabric.root_public_key &&
-             pending.controller_node_id == fabric.controller_node_id &&
-             pending.node_id == B_JOINED_ID &&
-             pending.handoff_nonce == handoffs.first.nonce &&
-             !pending.completion_acknowledged? && pending.icac.empty?
+      if pending.fabric_id != fabric.fabric_id ||
+         pending.root_public_key != fabric.root_public_key ||
+         pending.controller_node_id != fabric.controller_node_id ||
+         pending.node_id != B_JOINED_ID ||
+         pending.handoff_nonce != handoffs.first.nonce ||
+         pending.completion_acknowledged? || pending.icac.size > 0
         raise Matter::CommissioningError.new("Interrupted JCM changed its durable pending registration")
       end
     ensure
