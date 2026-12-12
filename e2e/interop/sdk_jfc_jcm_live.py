@@ -272,6 +272,73 @@ def run(args):
                   "and rolled B back before CommissioningComplete", flush=True)
             return
 
+        if args.interrupt_after_commissioning_complete:
+            interrupted_env = crystal_dcl_env.copy()
+            interrupted_env["MATTER_JCM_TEST_INTERRUPT_AFTER_COMPLETE"] = "1"
+            run_command([str(args.driver), "commission", str(bootstrap), a_code, b_code,
+                         str(b_root), str(a_exchange), str(a_command), str(cross_icac),
+                         "5540", "5541"], logs / "crystal-jcm-post-complete-result-lost.log",
+                        timeout=360, env=interrupted_env)
+            if cross_icac.exists():
+                raise RuntimeError("Lost-result JCM wrote a completed cross-ICAC result")
+            run_command([str(args.driver), "inspect-interrupted", str(bootstrap)],
+                        logs / "crystal-jcm-post-complete-pending.log")
+            pending_anchor = inspect_identity(a_command)
+            pending_admins = pending_anchor.get("inspected_datastore_admin_entries")
+            if pending_admins is None or len(pending_admins) != 1:
+                raise RuntimeError("Lost-result JCM promoted B in A Datastore")
+
+            # B acknowledged CommissioningComplete. Its joined identity must
+            # survive restart even though A has no final command response.
+            b.close()
+            processes.remove(b)
+            b = ManagedProcess("crystal-b-post-complete-restart",
+                               [str(args.jfa), "--no-interactive"], b_state, logs, b_env)
+            processes.append(b)
+            b.expect(r"Starting in Operational Mode", 60)
+            b.start_background_drain()
+            committed_b = inspect_identity(b_command)
+            if committed_b.get("inspected_fabric_count") != 2 or \
+                    committed_b.get("inspected_administrator_fabric_index") != 2 or \
+                    not committed_b.get("inspected_cross_signed_icac"):
+                raise RuntimeError("B did not durably commit the joined fabric before the lost result")
+            fabric_read = jfc.command("operationalcredentials read fabrics 11 0")
+            jfc.expect(r"Fabrics:\s*1\s+entries", 90, fabric_read)
+            jfc.expect(JFC_PROMPT_PATTERN, 30, fabric_read)
+
+            a.close()
+            processes.remove(a)
+            a = ManagedProcess("crystal-a-post-complete-restart",
+                               [str(args.jfa), "--no-interactive"], a_state, logs, a_env)
+            processes.append(a)
+            a.expect(r"Starting in Operational Mode", 60)
+            a.start_background_drain()
+            run_command([str(args.driver), "inspect-interrupted", str(bootstrap)],
+                        logs / "crystal-jcm-post-complete-pending-after-restart.log")
+            recovering_env = crystal_dcl_env.copy()
+            recovering_env["MATTER_JCM_TEST_SKIP_ANCHOR_COMMISSION"] = "1"
+            recovering_env["MATTER_JCM_TEST_RESUME_AFTER_COMPLETE"] = "1"
+            recovering_env["MATTER_JCM_TEST_B_COMMAND_PATH"] = str(b_command)
+            run_command([str(args.driver), "commission", str(bootstrap), a_code, b_code,
+                         str(b_root), str(a_exchange), str(a_command), str(cross_icac),
+                         "5540", "5541"], logs / "crystal-jcm-post-complete-recovered.log",
+                        timeout=360, env=recovering_env)
+            if cross_icac.read_bytes() != committed_b["inspected_cross_signed_icac"]:
+                raise RuntimeError("Recovered A cross-ICAC differs from B's durable certificate")
+            recovered_anchor = inspect_identity(a_command)
+            recovered_admins = recovered_anchor.get("inspected_datastore_admin_entries")
+            if recovered_admins is None or len(recovered_admins) != 2:
+                raise RuntimeError("A did not register B after recovering the lost JCM result")
+            recovered_b = inspect_identity(b_command)
+            for field in ("inspected_fabric_count", "inspected_administrator_fabric_index",
+                          "inspected_cross_signed_icac", "inspected_root_public_key",
+                          "inspected_node_id"):
+                if recovered_b.get(field) != committed_b.get(field):
+                    raise RuntimeError(f"A recovery changed B {field}")
+            print("PASS: official SDK JFC post-CommissioningComplete result loss recovered "
+                  "A's pending handoff after both devices restarted", flush=True)
+            return
+
         for mode, expected in (("wrong-vid", "deny"), ("removed", "deny"),
                                ("active", "accept")):
             write_dcl_state(dcl_state, mode, root_der)
@@ -439,6 +506,7 @@ def main():
     parser.add_argument("--driver", type=Path, required=True)
     parser.add_argument("--log-dir", type=Path, required=True)
     parser.add_argument("--interrupt-after-add-icac", action="store_true")
+    parser.add_argument("--interrupt-after-commissioning-complete", action="store_true")
     args = parser.parse_args()
     try:
         run(args)
