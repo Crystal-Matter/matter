@@ -38,6 +38,12 @@ module ChipTool
             run_node_command(ctx, action, args)
           end
         end
+        {"update-endpoint-for-node", "add-group-id-to-endpoint-for-node",
+         "remove-group-id-from-endpoint-for-node"}.each do |action|
+          Registry.register("jointfabricdatastore", action, "#{action} on the Joint Fabric Datastore") do |ctx, args|
+            run_endpoint_command(ctx, action, args)
+          end
+        end
       end
 
       def read_administrator(ctx : Context, args : Array(String)) : Int32
@@ -198,6 +204,42 @@ module ChipTool
         else
           request = Datastore::RemoveNodeRequest.new(target_node_id)
           DatastoreInvocation.new(Datastore::CMD_REMOVE_NODE, request.to_slice, node_id, endpoint_id)
+        end
+      end
+
+      def run_endpoint_command(ctx : Context, action : String, args : Array(String), output : IO = STDOUT) : Int32
+        invocation = parse_endpoint_command(action, args)
+        return 2 unless invocation
+        invoke_datastore(ctx, invocation, action)
+        output.puts "#{action}: OK"
+        0
+      end
+
+      def parse_endpoint_command(action : String, args : Array(String)) : DatastoreInvocation?
+        unless {"update-endpoint-for-node", "add-group-id-to-endpoint-for-node",
+                "remove-group-id-from-endpoint-for-node"}.includes?(action) && args.size == 5
+          value = action == "update-endpoint-for-node" ? "<friendly-name>" : "<group-id>"
+          STDERR.puts "Usage: jointfabricdatastore #{action} <target-node-id> <target-endpoint-id> #{value} <datastore-node-id> <endpoint-id>"
+          return
+        end
+
+        target_node_id = parse_u64(args[0]) || raise ArgumentError.new("invalid target-node-id: #{args[0]}")
+        target_endpoint_id = parse_required_u16(args[1], "target-endpoint-id")
+        node_id = parse_u64(args[3]) || raise ArgumentError.new("invalid datastore-node-id: #{args[3]}")
+        endpoint_id = parse_required_u16(args[4], "endpoint-id")
+        case action
+        when "update-endpoint-for-node"
+          raise ArgumentError.new("update-endpoint-for-node requires a friendly name") if args[2] == "null"
+          request = Datastore::UpdateEndpointForNodeRequest.new(target_endpoint_id, target_node_id, args[2])
+          DatastoreInvocation.new(Datastore::CMD_UPDATE_ENDPOINT_FOR_NODE, request.to_slice, node_id, endpoint_id)
+        when "add-group-id-to-endpoint-for-node"
+          request = Datastore::AddGroupIDToEndpointForNodeRequest.new(target_node_id,
+            target_endpoint_id, parse_required_u16(args[2], "group-id"))
+          DatastoreInvocation.new(Datastore::CMD_ADD_GROUP_ID_TO_ENDPOINT_FOR_NODE, request.to_slice, node_id, endpoint_id)
+        else
+          request = Datastore::RemoveGroupIDFromEndpointForNodeRequest.new(target_node_id,
+            target_endpoint_id, parse_required_u16(args[2], "group-id"))
+          DatastoreInvocation.new(Datastore::CMD_REMOVE_GROUP_ID_FROM_ENDPOINT_FOR_NODE, request.to_slice, node_id, endpoint_id)
         end
       end
 
