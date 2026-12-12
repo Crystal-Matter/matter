@@ -43,6 +43,30 @@ describe ChipTool::Commands::JointFabric do
       .should eq("Status: Committed (updated: 123, failure: 0)")
   end
 
+  it "decodes the Anchor root, vendor, and friendly name from named Datastore attributes" do
+    root = Bytes[0x30_u8, 0x02_u8, 0x01_u8]
+    root_report = joint_fabric_attribute_report(1_u16, Jfd::CLUSTER_ID,
+      Jfd::ATTR_ANCHOR_ROOT_CA, TLV::Any.from_slice(root.to_tlv))
+    root_value = ChipTool::Commands::JointFabric.extract_attribute(root_report, 1_u16,
+      Jfd::CLUSTER_ID, Jfd::ATTR_ANCHOR_ROOT_CA)
+    ChipTool::Commands::JointFabric.format_anchor_root_ca(root_value)
+      .should eq("AnchorRootCA: 0x300201")
+
+    vendor_report = joint_fabric_attribute_report(1_u16, Jfd::CLUSTER_ID,
+      Jfd::ATTR_ANCHOR_VENDOR_ID, TLV::Any.from_slice(0xFFF1_u16.to_tlv))
+    vendor_value = ChipTool::Commands::JointFabric.extract_attribute(vendor_report, 1_u16,
+      Jfd::CLUSTER_ID, Jfd::ATTR_ANCHOR_VENDOR_ID)
+    ChipTool::Commands::JointFabric.format_anchor_vendor_id(vendor_value)
+      .should eq("AnchorVendorID: 0xfff1")
+
+    name_report = joint_fabric_attribute_report(1_u16, Jfd::CLUSTER_ID,
+      Jfd::ATTR_FRIENDLY_NAME, TLV::Any.from_slice("SDK Anchor".to_tlv))
+    name_value = ChipTool::Commands::JointFabric.extract_attribute(name_report, 1_u16,
+      Jfd::CLUSTER_ID, Jfd::ATTR_FRIENDLY_NAME)
+    ChipTool::Commands::JointFabric.format_friendly_name(name_value)
+      .should eq("FriendlyName: SDK Anchor")
+  end
+
   it "rejects an unrelated report path" do
     report = joint_fabric_attribute_report(1_u16, Jfd::CLUSTER_ID,
       Jfd::ATTR_ANCHOR_NODE_ID, TLV::Any.new(0xA101_u64, nil))
