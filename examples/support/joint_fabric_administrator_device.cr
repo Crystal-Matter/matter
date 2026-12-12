@@ -182,22 +182,30 @@ module MatterJointFabricAdministrator
       getter fabric_id : UInt64
       getter root_public_key : Bytes
       getter node_id : UInt64
+      getter trusted_icac_public_key_b : Bytes
+      getter peer_admin_jfa_endpoint_id : UInt16
       getter certificate : Bytes
       getter? acknowledged : Bool
 
       def initialize(@nonce : String, @fabric_id : UInt64, @root_public_key : Bytes,
-                     @node_id : UInt64, @certificate : Bytes, @acknowledged : Bool = false)
+                     @node_id : UInt64, @trusted_icac_public_key_b : Bytes,
+                     @peer_admin_jfa_endpoint_id : UInt16, @certificate : Bytes,
+                     @acknowledged : Bool = false)
       end
 
       def matches?(nonce : String, fabric_id : UInt64, root_public_key : Bytes,
-                   node_id : UInt64) : Bool
+                   node_id : UInt64, trusted_icac_public_key_b : Bytes,
+                   peer_admin_jfa_endpoint_id : UInt16) : Bool
         @nonce == nonce && @fabric_id == fabric_id &&
-          @root_public_key == root_public_key && @node_id == node_id
+          @root_public_key == root_public_key && @node_id == node_id &&
+          @trusted_icac_public_key_b == trusted_icac_public_key_b &&
+          @peer_admin_jfa_endpoint_id == peer_admin_jfa_endpoint_id
       end
 
       def acknowledged : JcmFinalizationResult
         JcmFinalizationResult.new(@nonce, @fabric_id, @root_public_key,
-          @node_id, @certificate, true)
+          @node_id, @trusted_icac_public_key_b, @peer_admin_jfa_endpoint_id,
+          @certificate, true)
       end
     end
 
@@ -4448,9 +4456,16 @@ module MatterJointFabricAdministrator
       fabric_id = request.fabric_id || raise Matter::ConfigurationError.new("Finalization fabric is required")
       root_public_key = request.root_public_key ||
                         raise Matter::ConfigurationError.new("Finalization root is required")
+      trusted_key, endpoint = joint_handoff_parameters(request)
+      own_fabric = @propagation_fabric
+      unless @anchor_role && own_fabric && own_fabric.fabric_id == fabric_id &&
+             own_fabric.root_public_key == root_public_key
+        raise Matter::AuthenticationError.new("Finalization result requires the active Anchor fabric")
+      end
       result = stored_finalization_result(nonce)
       unless result && result.acknowledged? &&
-             result.matches?(nonce, fabric_id, root_public_key, request.node_id)
+             result.matches?(nonce, fabric_id, root_public_key, request.node_id,
+               trusted_key, endpoint)
         raise Matter::AuthenticationError.new("No acknowledged finalization result matches the request")
       end
       CommandResult.new("ok", nonce: nonce, certificate: result.certificate)
@@ -4478,8 +4493,9 @@ module MatterJointFabricAdministrator
       end
       previous_result = jcm_parameters ? stored_finalization_result(nonce) : nil
       if previous_result
+        trusted_key, endpoint = jcm_parameters.as({Bytes, UInt16})
         unless previous_result.matches?(nonce, own_fabric.fabric_id,
-                 own_fabric.root_public_key, request.node_id)
+                 own_fabric.root_public_key, request.node_id, trusted_key, endpoint)
           raise Matter::AuthenticationError.new("Finalization nonce belongs to a different request")
         end
         return previous_result.certificate if previous_result.acknowledged?
@@ -4504,7 +4520,8 @@ module MatterJointFabricAdministrator
           Matter::Controller::JointCommissioning.validate_cross_signed_icac(
             cross_signed_icac, identity, public_key, icac_id)
           result = JcmFinalizationResult.new(nonce, own_fabric.fabric_id,
-            own_fabric.root_public_key, request.node_id, cross_signed_icac)
+            own_fabric.root_public_key, request.node_id, public_key, endpoint,
+            cross_signed_icac)
           if previous_result && previous_result.certificate != cross_signed_icac
             raise Matter::AuthenticationError.new("Finalization certificate changed for the same nonce")
           end

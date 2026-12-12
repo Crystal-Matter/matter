@@ -97,21 +97,25 @@ module SdkJfcJcmDriver
   def inspect_finalization(state_path : String, command_path : String,
                            expected : String) : Nil
     state_store = store(state_path)
-    fabric, nonce = begin
+    fabric, nonce, key = begin
       state = state_store.load
       fabric = state.fabric || raise Matter::ConfigurationError.new("A Anchor fabric is unavailable")
       handoff = state.pending_handoffs.find(&.node_id.==(B_JOINED_ID)) ||
                 raise Matter::CommissioningError.new("JCM pending handoff is unavailable")
-      {fabric, handoff.nonce}
+      pending_key = pending_jcm_registration(state_store, fabric).joiner_icac_public_key ||
+                    raise Matter::CommissioningError.new("JCM pending public key is unavailable")
+      {fabric, handoff.nonce, pending_key}
     ensure
       state_store.backend.close if state_store.backend.open?
     end
     result = command(command_path, MatterJointFabricAdministrator::Device::CommandRequest.new(
       "inspect-finalization-result", B_JOINED_ID, fabric_id: fabric.fabric_id,
-      root_public_key: fabric.root_public_key, nonce: nonce))
+      root_public_key: fabric.root_public_key, nonce: nonce,
+      trusted_icac_public_key_b: key, peer_admin_jfa_endpoint_id: JFA_ENDPOINT))
     case expected
     when "missing"
-      unless result.status == "error" && result.certificate.nil?
+      unless result.status == "error" && result.certificate.nil? &&
+             result.error.to_s.includes?("No acknowledged finalization result matches the request")
         raise Matter::CommissioningError.new("Anchor exposed an unacknowledged JCM result")
       end
     when "acknowledged"
@@ -122,6 +126,14 @@ module SdkJfcJcmDriver
       raise Matter::ConfigurationError.new("Unknown finalization expectation")
     end
     puts "PASS: Anchor finalization result is #{expected} for the pending nonce"
+  end
+
+  private def pending_jcm_registration(state_store : Matter::Controller::StateStore,
+                                       fabric : Matter::Controller::FabricInfo) : Matter::Controller::JointCommissioning::PendingRegistration
+    pending_id = "pending-#{fabric.fabric_id.to_s(16)}-#{fabric.root_public_key.hexstring}-#{fabric.controller_node_id.to_s(16)}"
+    document = state_store.backend.read(Matter::Controller::JointCommissioning::Workflow::COLLECTION, pending_id) ||
+               raise Matter::CommissioningError.new("JCM pending registration is unavailable")
+    Matter::Controller::JointCommissioning::PendingRegistration.from_document(document)
   end
 
   private def command(path : String, request : MatterJointFabricAdministrator::Device::CommandRequest) : MatterJointFabricAdministrator::Device::CommandResult
@@ -183,6 +195,7 @@ module SdkJfcJcmDriver
   private def completed_handoff_lookup(client : Matter::Controller::Client,
                                        fabric : Matter::Controller::FabricInfo,
                                        b_peer : Socket::IPAddress,
+                                       state_store : Matter::Controller::StateStore,
                                        command_path : String) : Matter::Controller::JointCommissioning::Workflow::HandoffResultLookup
     ->(nonce : String) {
       # Confirm B committed the joined fabric over fresh A-fabric CASE. The
@@ -206,9 +219,13 @@ module SdkJfcJcmDriver
       unless nocs.any?(&.fabric_index.==(index))
         raise Matter::AuthenticationError.new("B's joined operational credentials are unavailable over CASE")
       end
+      state_store.load
+      key = pending_jcm_registration(state_store, fabric).joiner_icac_public_key ||
+            raise Matter::CommissioningError.new("JCM pending public key is unavailable")
       result = command(command_path, MatterJointFabricAdministrator::Device::CommandRequest.new(
         "inspect-finalization-result", B_JOINED_ID, fabric_id: fabric.fabric_id,
-        root_public_key: fabric.root_public_key, nonce: nonce))
+        root_public_key: fabric.root_public_key, nonce: nonce,
+        trusted_icac_public_key_b: key, peer_admin_jfa_endpoint_id: JFA_ENDPOINT))
       if result.status == "ok" && result.nonce == nonce && result.certificate
         Matter::Controller::JointCommissioning::Workflow::HandoffResult.new(nonce,
           result.certificate.as(Bytes)).as(Matter::Controller::JointCommissioning::Workflow::HandoffResult?)
@@ -277,7 +294,7 @@ module SdkJfcJcmDriver
       consent = ENV["MATTER_JCM_TEST_CONSENT"]? != "deny"
       resuming = ENV["MATTER_JCM_TEST_RESUME_AFTER_COMPLETE"]? == "1"
       handoff_lookup = if resuming
-                         completed_handoff_lookup(client, fabric, b_peer, command_path)
+                         completed_handoff_lookup(client, fabric, b_peer, state_store, command_path)
                        end
       workflow = Matter::Controller::JointCommissioning::Workflow.new(
         state_store, fabric.fabric_id, fabric.root_public_key, fabric.controller_node_id,

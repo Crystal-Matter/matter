@@ -5,6 +5,15 @@ private alias JfaDevice = MatterJointFabricAdministrator::Device
 private alias CommissioningCluster = Matter::Cluster::GeneralCommissioning
 
 class FinalizationProbeDevice < JfaDevice
+  def assume_anchor_for_spec(fabric : Matter::Fabric) : Nil
+    @anchor_role = true
+    @propagation_fabric = fabric
+  end
+
+  def relinquish_anchor_for_spec : Nil
+    @anchor_role = false
+  end
+
   def save_finalization_for_spec(result : JfaDevice::JcmFinalizationResult) : Nil
     save_finalization_result(result)
   end
@@ -68,12 +77,24 @@ describe "SDK JFC standard ownership handoff command" do
     storage = Matter::Storage::Memory.new
     device = FinalizationProbeDevice.new(storage: storage,
       ip_addresses: [Socket::IPAddress.new("127.0.0.1", 0)], port: 0)
-    root = Bytes.new(65, 4_u8)
+    bootstrap = Matter::Controller::JointCommissioning.bootstrap_anchor_fabric(
+      0xA100_u64, 0xA101_u64, 0xFFF1_u16)
+    identity = bootstrap.fabric
+    fabric = Matter::Fabric.new(identity.fabric_id, 1_u8, identity.controller_node_id,
+      identity.root_public_key, identity.controller_noc,
+      Matter::Crypto.private_key(identity.controller_private_key),
+      identity.ipk_value, intermediate_cert: identity.intermediate_cert,
+      root_cert: identity.root_cert)
+    device.assume_anchor_for_spec(fabric)
+    root = fabric.root_public_key
+    key = Bytes.new(65, 6_u8)
+    key[0] = 4_u8
     certificate = Bytes[0x15_u8, 0x30_u8, 0x01_u8]
     pending = JfaDevice::JcmFinalizationResult.new("handoff-123", 0xA100_u64,
-      root, 0xB101_u64, certificate)
+      root, 0xB101_u64, key, 1_u16, certificate)
     request = JfaDevice::CommandRequest.new("inspect-finalization-result", 0xB101_u64,
-      fabric_id: 0xA100_u64, root_public_key: root, nonce: "handoff-123")
+      fabric_id: 0xA100_u64, root_public_key: root, nonce: "handoff-123",
+      trusted_icac_public_key_b: key, peer_admin_jfa_endpoint_id: 1_u16)
     device.save_finalization_for_spec(pending)
     expect_raises(Matter::AuthenticationError, /No acknowledged finalization result/) do
       device.inspect_finalization_for_spec(request)
@@ -82,19 +103,34 @@ describe "SDK JFC standard ownership handoff command" do
     device.save_finalization_for_spec(pending.acknowledged)
     restarted = FinalizationProbeDevice.new(storage: storage,
       ip_addresses: [Socket::IPAddress.new("127.0.0.1", 0)], port: 0)
+    restarted.assume_anchor_for_spec(fabric)
     restarted.inspect_finalization_for_spec(request).certificate.should eq(certificate)
     wrong_node = JfaDevice::CommandRequest.new("inspect-finalization-result", 0xB102_u64,
-      fabric_id: 0xA100_u64, root_public_key: root, nonce: "handoff-123")
+      fabric_id: 0xA100_u64, root_public_key: root, nonce: "handoff-123",
+      trusted_icac_public_key_b: key, peer_admin_jfa_endpoint_id: 1_u16)
     wrong_root = JfaDevice::CommandRequest.new("inspect-finalization-result", 0xB101_u64,
-      fabric_id: 0xA100_u64, root_public_key: Bytes.new(65, 5_u8), nonce: "handoff-123")
+      fabric_id: 0xA100_u64, root_public_key: Bytes.new(65, 5_u8), nonce: "handoff-123",
+      trusted_icac_public_key_b: key, peer_admin_jfa_endpoint_id: 1_u16)
     wrong_fabric = JfaDevice::CommandRequest.new("inspect-finalization-result", 0xB101_u64,
-      fabric_id: 0xA101_u64, root_public_key: root, nonce: "handoff-123")
+      fabric_id: 0xA101_u64, root_public_key: root, nonce: "handoff-123",
+      trusted_icac_public_key_b: key, peer_admin_jfa_endpoint_id: 1_u16)
     wrong_nonce = JfaDevice::CommandRequest.new("inspect-finalization-result", 0xB101_u64,
-      fabric_id: 0xA100_u64, root_public_key: root, nonce: "handoff-124")
-    {wrong_node, wrong_root, wrong_fabric, wrong_nonce}.each do |mismatch|
-      expect_raises(Matter::AuthenticationError, /No acknowledged finalization result/) do
+      fabric_id: 0xA100_u64, root_public_key: root, nonce: "handoff-124",
+      trusted_icac_public_key_b: key, peer_admin_jfa_endpoint_id: 1_u16)
+    wrong_key = JfaDevice::CommandRequest.new("inspect-finalization-result", 0xB101_u64,
+      fabric_id: 0xA100_u64, root_public_key: root, nonce: "handoff-123",
+      trusted_icac_public_key_b: Bytes.new(65, 4_u8), peer_admin_jfa_endpoint_id: 1_u16)
+    wrong_endpoint = JfaDevice::CommandRequest.new("inspect-finalization-result", 0xB101_u64,
+      fabric_id: 0xA100_u64, root_public_key: root, nonce: "handoff-123",
+      trusted_icac_public_key_b: key, peer_admin_jfa_endpoint_id: 2_u16)
+    {wrong_node, wrong_root, wrong_fabric, wrong_nonce, wrong_key, wrong_endpoint}.each do |mismatch|
+      expect_raises(Matter::AuthenticationError) do
         restarted.inspect_finalization_for_spec(mismatch)
       end
+    end
+    restarted.relinquish_anchor_for_spec
+    expect_raises(Matter::AuthenticationError, /active Anchor/) do
+      restarted.inspect_finalization_for_spec(request)
     end
   end
 
