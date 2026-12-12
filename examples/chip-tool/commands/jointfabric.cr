@@ -2,7 +2,7 @@ require "../registry"
 
 module ChipTool
   module Commands
-    # Joint Fabric Datastore inspection and group/key set maintenance.
+    # Joint Fabric Datastore inspection and administrator/group/key set maintenance.
     # Mutating JCM operations require separate trust and user-consent inputs.
     module JointFabric
       extend self
@@ -26,6 +26,11 @@ module ChipTool
         {"add-key-set", "update-key-set", "remove-key-set"}.each do |action|
           Registry.register("jointfabricdatastore", action, "#{action} on the Joint Fabric Datastore") do |ctx, args|
             run_key_set_command(ctx, action, args)
+          end
+        end
+        {"add-admin", "update-admin", "remove-admin"}.each do |action|
+          Registry.register("jointfabricdatastore", action, "#{action} on the Joint Fabric Datastore") do |ctx, args|
+            run_admin_command(ctx, action, args)
           end
         end
       end
@@ -103,6 +108,51 @@ module ChipTool
         invoke_datastore(ctx, invocation, action)
         output.puts "#{action}: OK"
         0
+      end
+
+      def run_admin_command(ctx : Context, action : String, args : Array(String), output : IO = STDOUT) : Int32
+        invocation = parse_admin_command(action, args)
+        return 2 unless invocation
+        invoke_datastore(ctx, invocation, action)
+        output.puts "#{action}: OK"
+        0
+      end
+
+      def parse_admin_command(action : String, args : Array(String)) : DatastoreInvocation?
+        expected = case action
+                   when "add-admin"    then 6
+                   when "update-admin" then 5
+                   when "remove-admin" then 3
+                   else                     0
+                   end
+        unless expected > 0 && args.size == expected
+          fields = case action
+                   when "add-admin"    then "<admin-node-id> <friendly-name> <vendor-id> <icac-file>"
+                   when "update-admin" then "<admin-node-id> <friendly-name|null> <icac-file|null>"
+                   else                     "<admin-node-id>"
+                   end
+          STDERR.puts "Usage: jointfabricdatastore #{action} #{fields} <node-id> <endpoint-id>"
+          return
+        end
+
+        admin_node_id = parse_u64(args[0]) || raise ArgumentError.new("invalid admin-node-id: #{args[0]}")
+        node_id = parse_u64(args[-2]) || raise ArgumentError.new("invalid node-id: #{args[-2]}")
+        endpoint_id = parse_required_u16(args[-1], "endpoint-id")
+        case action
+        when "add-admin"
+          raise ArgumentError.new("add-admin requires a friendly name") if args[1] == "null"
+          vendor_id = parse_required_u16(args[2], "vendor-id")
+          icac = parse_icac_file(args[3]) || raise ArgumentError.new("add-admin requires an ICAC file")
+          request = Datastore::AddAdminRequest.new(admin_node_id, args[1], vendor_id, icac)
+          DatastoreInvocation.new(Datastore::CMD_ADD_ADMIN, request.to_slice, node_id, endpoint_id)
+        when "update-admin"
+          request = Datastore::UpdateAdminRequest.new(admin_node_id, nullable_string(args[1]),
+            parse_icac_file(args[2]))
+          DatastoreInvocation.new(Datastore::CMD_UPDATE_ADMIN, request.to_slice, node_id, endpoint_id)
+        else
+          request = Datastore::RemoveAdminRequest.new(admin_node_id)
+          DatastoreInvocation.new(Datastore::CMD_REMOVE_ADMIN, request.to_slice, node_id, endpoint_id)
+        end
       end
 
       def parse_key_set_command(action : String, args : Array(String)) : DatastoreInvocation?
@@ -232,6 +282,18 @@ module ChipTool
           raise ArgumentError.new("#{name} file must contain #{Datastore::EPOCH_KEY_BYTES} bytes")
         end
         key
+      end
+
+      private def parse_icac_file(value : String) : Bytes?
+        return if value == "null"
+        unless value.starts_with?("@") && value.size > 1
+          raise ArgumentError.new("icac-file must be an @path to a DER certificate")
+        end
+        icac = File.read(value[1..]).to_slice.dup
+        unless icac.size <= Datastore::MAX_ADMIN_ICAC_BYTES
+          raise ArgumentError.new("icac-file exceeds #{Datastore::MAX_ADMIN_ICAC_BYTES} bytes")
+        end
+        icac
       end
 
       private def invoke_datastore(ctx : Context, invocation : DatastoreInvocation, action : String) : Nil

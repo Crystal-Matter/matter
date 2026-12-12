@@ -16,6 +16,68 @@ private def joint_fabric_attribute_report(endpoint_id : UInt16, cluster_id : UIn
 end
 
 describe ChipTool::Commands::JointFabric do
+  it "encodes typed Datastore administrator lifecycle commands from an ICAC file" do
+    icac_path = File.join(Dir.tempdir, "matter-jfd-icac-#{Random::Secure.hex(8)}")
+    icac = Bytes[0x30_u8, 0x02_u8, 0x01_u8, 0x00_u8]
+    File.write(icac_path, icac)
+    begin
+      add = JfCli.parse_admin_command("add-admin", ["0xA102", "Second administrator", "0xFFF1",
+                                                    "@#{icac_path}", "0xA101", "1"]) ||
+            raise Matter::ProtocolError.new("add-admin argument parsing failed")
+      add.command_id.should eq(Jfd::CMD_ADD_ADMIN)
+      add.node_id.should eq(0xA101_u64)
+      add.endpoint_id.should eq(1_u16)
+      added = Jfd::AddAdminRequest.from_slice(add.fields)
+      added.node_id.should eq(0xA102_u64)
+      added.friendly_name.should eq("Second administrator")
+      added.vendor_id.should eq(0xFFF1_u16)
+      added.icac.should eq(icac)
+
+      update = JfCli.parse_admin_command("update-admin", ["0xA102", "Updated administrator",
+                                                          "null", "0xA101", "1"]) ||
+               raise Matter::ProtocolError.new("update-admin argument parsing failed")
+      update.command_id.should eq(Jfd::CMD_UPDATE_ADMIN)
+      updated = Jfd::UpdateAdminRequest.from_slice(update.fields)
+      updated.node_id.should eq(0xA102_u64)
+      updated.friendly_name.should eq("Updated administrator")
+      updated.icac.should be_nil
+
+      update_icac = JfCli.parse_admin_command("update-admin", ["0xA102", "null",
+                                                               "@#{icac_path}", "0xA101", "1"]) ||
+                    raise Matter::ProtocolError.new("update-admin ICAC argument parsing failed")
+      updated_icac = Jfd::UpdateAdminRequest.from_slice(update_icac.fields)
+      updated_icac.friendly_name.should be_nil
+      updated_icac.icac.should eq(icac)
+
+      remove = JfCli.parse_admin_command("remove-admin", ["0xA102", "0xA101", "1"]) ||
+               raise Matter::ProtocolError.new("remove-admin argument parsing failed")
+      remove.command_id.should eq(Jfd::CMD_REMOVE_ADMIN)
+      Jfd::RemoveAdminRequest.from_slice(remove.fields).node_id.should eq(0xA102_u64)
+    ensure
+      File.delete(icac_path) if File.exists?(icac_path)
+    end
+  end
+
+  it "rejects invalid administrator certificate inputs before CASE" do
+    JfCli.parse_admin_command("add-admin", ["0xA102"]).should be_nil
+    expect_raises(ArgumentError, /requires a friendly name/) do
+      JfCli.parse_admin_command("add-admin", ["0xA102", "null", "0xFFF1", "@unused", "0xA101", "1"])
+    end
+    expect_raises(ArgumentError, /must be an @path/) do
+      JfCli.parse_admin_command("add-admin", ["0xA102", "Second administrator", "0xFFF1",
+                                              "deadbeef", "0xA101", "1"])
+    end
+    icac_path = File.join(Dir.tempdir, "matter-jfd-icac-#{Random::Secure.hex(8)}")
+    File.write(icac_path, Bytes.new(Jfd::MAX_ADMIN_ICAC_BYTES + 1, 0x30_u8))
+    begin
+      expect_raises(ArgumentError, /exceeds/) do
+        JfCli.parse_admin_command("update-admin", ["0xA102", "null", "@#{icac_path}", "0xA101", "1"])
+      end
+    ensure
+      File.delete(icac_path) if File.exists?(icac_path)
+    end
+  end
+
   it "encodes typed Datastore key set lifecycle commands from binary key files" do
     key_path = File.join(Dir.tempdir, "matter-jfd-key-#{Random::Secure.hex(8)}")
     File.write(key_path, Bytes.new(Jfd::EPOCH_KEY_BYTES, 0x31_u8))
