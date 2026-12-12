@@ -783,9 +783,13 @@ module SdkJfaInverseDriver
          initial_switch_bindings.any? { |entry| entry.node == TEST_BINDING_NODE_ID }
         raise Matter::ProtocolError.new("Live switch test binding already exists")
       end
-      invoke_datastore(im, session, peer, SdkDatastore::CMD_ADD_BINDING_TO_ENDPOINT_FOR_NODE,
-        SdkDatastore::AddBindingToEndpointForNodeRequest.new(
-          TEST_LIVE_NODE_ID, SWITCH_ENDPOINT, binding_target).to_slice)
+      unless ChipTool::Commands::JointFabric.run_binding_command(chip_context,
+               "add-binding-to-endpoint-for-node",
+               [TEST_LIVE_NODE_ID.to_s, SWITCH_ENDPOINT.to_s, TEST_BINDING_NODE_ID.to_s,
+                "null", SWITCH_ENDPOINT.to_s, "null", SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s],
+               IO::Memory.new) == 0
+        raise Matter::ProtocolError.new("Crystal chip-tool could not add the live SDK JFA endpoint Binding")
+      end
       binding_deadline = Time.instant + 90.seconds
       binding_entry = nil.as(SdkDatastore::DatastoreEndpointBindingEntryStruct?)
       loop do
@@ -858,9 +862,12 @@ module SdkJfaInverseDriver
           raise Matter::ProtocolError.new("Switch Binding baseline changed after direct CASE cleanup")
         end
       end
-      invoke_datastore(im, session, peer, SdkDatastore::CMD_REMOVE_BINDING_FROM_ENDPOINT_FOR_NODE,
-        SdkDatastore::RemoveBindingFromEndpointForNodeRequest.new(
-          committed_binding.list_id, SWITCH_ENDPOINT, TEST_LIVE_NODE_ID).to_slice)
+      unless ChipTool::Commands::JointFabric.run_binding_command(chip_context,
+               "remove-binding-from-endpoint-for-node",
+               [committed_binding.list_id.to_s, TEST_LIVE_NODE_ID.to_s, SWITCH_ENDPOINT.to_s,
+                SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s], IO::Memory.new) == 0
+        raise Matter::ProtocolError.new("Crystal chip-tool could not remove the live SDK JFA endpoint Binding")
+      end
       binding_removal_deadline = Time.instant + 90.seconds
       loop do
         datastore_binding = endpoint_binding_list(im, session, peer).any? do |entry|

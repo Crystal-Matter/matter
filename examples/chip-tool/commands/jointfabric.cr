@@ -44,6 +44,11 @@ module ChipTool
             run_endpoint_command(ctx, action, args)
           end
         end
+        {"add-binding-to-endpoint-for-node", "remove-binding-from-endpoint-for-node"}.each do |action|
+          Registry.register("jointfabricdatastore", action, "#{action} on the Joint Fabric Datastore") do |ctx, args|
+            run_binding_command(ctx, action, args)
+          end
+        end
       end
 
       def read_administrator(ctx : Context, args : Array(String)) : Int32
@@ -243,6 +248,64 @@ module ChipTool
         end
       end
 
+      def run_binding_command(ctx : Context, action : String, args : Array(String), output : IO = STDOUT) : Int32
+        invocation = parse_binding_command(action, args)
+        return 2 unless invocation
+        invoke_datastore(ctx, invocation, action)
+        output.puts "#{action}: OK"
+        0
+      end
+
+      def parse_binding_command(action : String, args : Array(String)) : DatastoreInvocation?
+        expected = case action
+                   when "add-binding-to-endpoint-for-node"      then 8
+                   when "remove-binding-from-endpoint-for-node" then 5
+                   else                                              0
+                   end
+        unless expected > 0 && args.size == expected
+          fields = if action == "add-binding-to-endpoint-for-node"
+                     "<target-node-id> <target-endpoint-id> <binding-node|null> <binding-group|null> " +
+                       "<binding-endpoint|null> <binding-cluster|null>"
+                   else
+                     "<list-id> <target-node-id> <target-endpoint-id>"
+                   end
+          STDERR.puts "Usage: jointfabricdatastore #{action} #{fields} <datastore-node-id> <endpoint-id>"
+          return
+        end
+
+        node_id = parse_u64(args[-2]) || raise ArgumentError.new("invalid datastore-node-id: #{args[-2]}")
+        endpoint_id = parse_required_u16(args[-1], "endpoint-id")
+        if action == "add-binding-to-endpoint-for-node"
+          target_node_id = parse_u64(args[0]) || raise ArgumentError.new("invalid target-node-id: #{args[0]}")
+          target_endpoint_id = parse_required_u16(args[1], "target-endpoint-id")
+          binding_node = parse_nullable_u64(args[2], "binding-node")
+          binding_group = parse_nullable_u16(args[3], "binding-group")
+          binding_endpoint = parse_nullable_u16(args[4], "binding-endpoint")
+          binding_cluster = parse_nullable_u32(args[5], "binding-cluster")
+          unless binding_node.nil? != binding_group.nil?
+            raise ArgumentError.new("binding requires exactly one node or group target")
+          end
+          if binding_node && (binding_endpoint.nil? || !Matter::DataType::NodeId.valid_joint_fabric?(binding_node))
+            raise ArgumentError.new("node binding requires a valid node and endpoint")
+          end
+          if binding_group && (binding_group == Datastore::RESERVED_GROUP_ID || binding_endpoint)
+            raise ArgumentError.new("group binding requires a non-reserved group and no endpoint")
+          end
+          binding = Datastore::DatastoreBindingTargetStruct.new(binding_node,
+            binding_group, binding_endpoint, binding_cluster)
+          request = Datastore::AddBindingToEndpointForNodeRequest.new(target_node_id,
+            target_endpoint_id, binding)
+          DatastoreInvocation.new(Datastore::CMD_ADD_BINDING_TO_ENDPOINT_FOR_NODE, request.to_slice, node_id, endpoint_id)
+        else
+          list_id = parse_required_u16(args[0], "list-id")
+          target_node_id = parse_u64(args[1]) || raise ArgumentError.new("invalid target-node-id: #{args[1]}")
+          target_endpoint_id = parse_required_u16(args[2], "target-endpoint-id")
+          request = Datastore::RemoveBindingFromEndpointForNodeRequest.new(list_id,
+            target_endpoint_id, target_node_id)
+          DatastoreInvocation.new(Datastore::CMD_REMOVE_BINDING_FROM_ENDPOINT_FOR_NODE, request.to_slice, node_id, endpoint_id)
+        end
+      end
+
       def parse_key_set_command(action : String, args : Array(String)) : DatastoreInvocation?
         expected = action == "remove-key-set" ? 3 : 10
         unless {"add-key-set", "update-key-set", "remove-key-set"}.includes?(action) && args.size == expected
@@ -353,6 +416,16 @@ module ChipTool
 
       private def parse_nullable_u16(value : String, name : String) : UInt16?
         value == "null" ? nil : parse_required_u16(value, name)
+      end
+
+      private def parse_nullable_u32(value : String, name : String) : UInt32?
+        return if value == "null"
+        parsed = if value.starts_with?("0x") || value.starts_with?("0X")
+                   value[2..].to_u32?(16)
+                 else
+                   value.to_u32?
+                 end
+        parsed || raise ArgumentError.new("invalid #{name}: #{value}")
       end
 
       private def parse_nullable_u64(value : String, name : String) : UInt64?

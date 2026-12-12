@@ -107,6 +107,8 @@ Datastore access can also inspect the Anchor node and Datastore status:
 ./bin/chip-tool-crystal jointfabricdatastore update-endpoint-for-node 0xB101 2 "Dining switch endpoint" 0xA101 1
 ./bin/chip-tool-crystal jointfabricdatastore add-group-id-to-endpoint-for-node 0xB101 2 0x1234 0xA101 1
 ./bin/chip-tool-crystal jointfabricdatastore remove-group-id-from-endpoint-for-node 0xB101 2 0x1234 0xA101 1
+./bin/chip-tool-crystal jointfabricdatastore add-binding-to-endpoint-for-node 0xB101 2 0xB102 null 3 null 0xA101 1
+./bin/chip-tool-crystal jointfabricdatastore remove-binding-from-endpoint-for-node 12 0xB101 2 0xA101 1
 ```
 
 These commands use the selected controller fabric and its CASE credentials.
@@ -156,4 +158,12 @@ friendly name for `update-endpoint-for-node` or a group ID for membership
 changes, followed by the Datastore node ID and endpoint ID. A group must
 exist in GroupList before it can be assigned to a target endpoint; the
 Administrator delivers the change to the reachable target device.
+`add-binding-to-endpoint-for-node` takes target node and endpoint IDs, then
+binding node, group, endpoint, and cluster fields (use `null` when absent),
+followed by the Datastore node and endpoint IDs. Exactly one binding node or
+group is required. A node binding requires a binding endpoint; a group
+binding has no binding endpoint. `remove-binding-from-endpoint-for-node`
+takes the list ID shown by `endpoint-binding-list`, target node and endpoint
+IDs, then the Datastore node and endpoint IDs. The Administrator propagates
+the Binding change to the target device.
 
