@@ -563,6 +563,16 @@ module SdkJfaInverseDriver
       unless updated_endpoint.friendly_name == "Crystal live endpoint"
         raise Matter::ProtocolError.new("SDK Datastore UpdateEndpointForNode did not rename the endpoint")
       end
+      cli_endpoints = IO::Memory.new
+      unless ChipTool::Commands::JointFabric.read_datastore(chip_context,
+               ["node-endpoint-list", SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s], cli_endpoints) == 0
+        raise Matter::ProtocolError.new("Crystal chip-tool could not read the SDK JFA NodeEndpointList")
+      end
+      expected_endpoint = "NodeID: 0x#{TEST_LIVE_NODE_ID.to_s(16)}, EndpointID: #{SWITCH_ENDPOINT}, " +
+                          "FriendlyName: Crystal live endpoint"
+      unless cli_endpoints.to_s.includes?(expected_endpoint)
+        raise Matter::ProtocolError.new("Crystal chip-tool did not decode the renamed SDK JFA node endpoint")
+      end
 
       # RefreshNode synchronizes Access Control; restore the grant before group sync.
       grant_sdk_jfa_switch_access(im, switch_session, switch_peer)
@@ -924,6 +934,18 @@ module SdkJfaInverseDriver
       end
       unless baseline_preserved
         raise Matter::ProtocolError.new("SDK Datastore live-node update changed a baseline endpoint")
+      end
+      cli_endpoints = IO::Memory.new
+      unless ChipTool::Commands::JointFabric.read_datastore(chip_context,
+               ["node-endpoint-list", SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s], cli_endpoints) == 0
+        raise Matter::ProtocolError.new("Crystal chip-tool could not reread the SDK JFA NodeEndpointList")
+      end
+      initial_endpoints.each do |entry|
+        baseline_endpoint = "NodeID: 0x#{entry.node_id.to_s(16)}, EndpointID: #{entry.endpoint_id}, " +
+                            "FriendlyName: #{entry.friendly_name}"
+        unless cli_endpoints.to_s.includes?(baseline_endpoint)
+          raise Matter::ProtocolError.new("Crystal chip-tool lost a baseline SDK JFA node endpoint")
+        end
       end
       puts "PASS: Crystal controller refreshed and renamed a live SDK JFA Datastore endpoint over CASE"
     ensure
