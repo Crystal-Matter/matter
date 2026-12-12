@@ -56,6 +56,43 @@ module SdkJfcJcmDriver
     puts "SDK CSR signature and commissioned ICAC public key verified"
   end
 
+  def inspect_interrupted(state_path : String) : Nil
+    state_store = store(state_path)
+    begin
+      state = state_store.load
+      fabric = state.fabric || raise Matter::ConfigurationError.new("A Anchor fabric is unavailable")
+      if state.nodes_for(fabric.fabric_id, fabric.root_public_key,
+           fabric.controller_node_id).has_key?(B_JOINED_ID)
+        raise Matter::CommissioningError.new("Interrupted JCM recorded B as commissioned")
+      end
+      handoffs = state.pending_handoffs.select do |entry|
+        entry.fabric_id == fabric.fabric_id &&
+          entry.root_public_key == fabric.root_public_key &&
+          entry.controller_node_id == fabric.controller_node_id &&
+          entry.node_id == B_JOINED_ID
+      end
+      if handoffs.size != 1 || handoffs.first.nonce.empty?
+        raise Matter::CommissioningError.new("Interrupted JCM lost its durable pending handoff")
+      end
+
+      pending_id = "pending-#{fabric.fabric_id.to_s(16)}-#{fabric.root_public_key.hexstring}-#{fabric.controller_node_id.to_s(16)}"
+      pending_document = state_store.backend.read(Matter::Controller::JointCommissioning::Workflow::COLLECTION, pending_id) ||
+                         raise Matter::CommissioningError.new("Interrupted JCM lost its durable pending registration")
+      pending = Matter::Controller::JointCommissioning::PendingRegistration.from_document(pending_document)
+      if pending.fabric_id != fabric.fabric_id ||
+         pending.root_public_key != fabric.root_public_key ||
+         pending.controller_node_id != fabric.controller_node_id ||
+         pending.node_id != B_JOINED_ID ||
+         pending.handoff_nonce != handoffs.first.nonce ||
+         pending.completion_acknowledged? || pending.icac.size > 0
+        raise Matter::CommissioningError.new("Interrupted JCM changed its durable pending registration")
+      end
+    ensure
+      state_store.backend.close if state_store.backend.open?
+    end
+    puts "PASS: interrupted SDK JFC handoff remains pending without a commissioned B node"
+  end
+
   private def command(path : String, request : MatterJointFabricAdministrator::Device::CommandRequest) : MatterJointFabricAdministrator::Device::CommandResult
     File.delete?(path)
     backend = Matter::Storage::YamlFile.new(path)
@@ -160,7 +197,8 @@ module SdkJfcJcmDriver
         result = command(command_path, MatterJointFabricAdministrator::Device::CommandRequest.new(
           "finalize-commissioning", node_id, fabric_id: selected.fabric_id,
           root_public_key: selected.root_public_key, nonce: nonce, jcm: true,
-          trusted_icac_public_key_b: key, peer_admin_jfa_endpoint_id: endpoint))
+          trusted_icac_public_key_b: key, peer_admin_jfa_endpoint_id: endpoint,
+          interrupt_after_jcm_add_icac: ENV["MATTER_JCM_TEST_INTERRUPT_AFTER_ADD_ICAC"]? == "1"))
         unless result.status == "ok" && result.nonce == nonce
           raise Matter::CommissioningError.new("Anchor completion failed: #{result.error}")
         end
@@ -189,6 +227,24 @@ module SdkJfcJcmDriver
           return
         end
         raise Matter::CommissioningError.new("Joint Commissioning succeeded without consent")
+      end
+      if ENV["MATTER_JCM_TEST_INTERRUPT_AFTER_ADD_ICAC"]? == "1"
+        begin
+          workflow.commission(B_JOINED_ID, b_code, b_peer, defer_completion: true)
+        rescue ex : Matter::CommissioningError
+          unless ex.message.to_s.includes?("Injected interruption after JCM AddICAC")
+            raise ex
+          end
+          pending = workflow.hooks.pending ||
+                    raise Matter::CommissioningError.new("Interrupted JCM lost its pending registration")
+          if pending.completion_acknowledged? || pending.handoff_nonce.nil?
+            raise Matter::CommissioningError.new("Interrupted JCM was marked complete")
+          end
+          inspect_interrupted(state_path)
+          puts "PASS: SDK-backed JCM interrupted after AddICAC and before CommissioningComplete"
+          return
+        end
+        raise Matter::CommissioningError.new("JCM completed despite the post-AddICAC fault")
       end
       workflow.commission(B_JOINED_ID, b_code, b_peer, defer_completion: true)
       cross_icac = workflow.stored_icac(B_JOINED_ID).as(Bytes)
@@ -265,12 +321,14 @@ when "setup"
   SdkJfcJcmDriver.setup(ARGV[0], ARGV[1])
 when "verify-csr"
   SdkJfcJcmDriver.verify_csr(ARGV[0], ARGV[1])
+when "inspect-interrupted"
+  SdkJfcJcmDriver.inspect_interrupted(ARGV[0])
 when "commission"
   SdkJfcJcmDriver.commission(ARGV[0], ARGV[1], ARGV[2], ARGV[3], ARGV[4], ARGV[5],
     ARGV[6], ARGV[7].to_i, ARGV[8].to_i, ARGV[9]?)
 when "probe-dcl"
   SdkJfcJcmDriver.probe_dcl(ARGV[0], ARGV[1].to_i, ARGV[2], ARGV[3])
 else
-  STDERR.puts "Usage: sdk_jfc_jcm_driver {setup|verify-csr|commission|probe-dcl} ..."
+  STDERR.puts "Usage: sdk_jfc_jcm_driver {setup|verify-csr|inspect-interrupted|commission|probe-dcl} ..."
   exit 2
 end
