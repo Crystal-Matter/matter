@@ -16,6 +16,56 @@ private def joint_fabric_attribute_report(endpoint_id : UInt16, cluster_id : UIn
 end
 
 describe ChipTool::Commands::JointFabric do
+  it "encodes typed Datastore endpoint Binding commands" do
+    add = JfCli.parse_binding_command("add-binding-to-endpoint-for-node",
+      ["0xB101", "2", "0xB102", "null", "3", "0x0006", "0xA101", "1"]) ||
+          raise Matter::ProtocolError.new("add-binding-to-endpoint-for-node argument parsing failed")
+    add.command_id.should eq(Jfd::CMD_ADD_BINDING_TO_ENDPOINT_FOR_NODE)
+    add.node_id.should eq(0xA101_u64)
+    add.endpoint_id.should eq(1_u16)
+    added = Jfd::AddBindingToEndpointForNodeRequest.from_slice(add.fields)
+    added.node_id.should eq(0xB101_u64)
+    added.endpoint_id.should eq(2_u16)
+    added.binding.node.should eq(0xB102_u64)
+    added.binding.group.should be_nil
+    added.binding.endpoint.should eq(3_u16)
+    added.binding.cluster.should eq(6_u32)
+
+    group = JfCli.parse_binding_command("add-binding-to-endpoint-for-node",
+      ["0xB101", "2", "null", "0x1234", "null", "null", "0xA101", "1"]) ||
+            raise Matter::ProtocolError.new("group Binding argument parsing failed")
+    grouped = Jfd::AddBindingToEndpointForNodeRequest.from_slice(group.fields)
+    grouped.binding.node.should be_nil
+    grouped.binding.group.should eq(0x1234_u16)
+    grouped.binding.endpoint.should be_nil
+    grouped.binding.cluster.should be_nil
+
+    remove = JfCli.parse_binding_command("remove-binding-from-endpoint-for-node",
+      ["12", "0xB101", "2", "0xA101", "1"]) ||
+             raise Matter::ProtocolError.new("remove-binding-from-endpoint-for-node argument parsing failed")
+    remove.command_id.should eq(Jfd::CMD_REMOVE_BINDING_FROM_ENDPOINT_FOR_NODE)
+    removed = Jfd::RemoveBindingFromEndpointForNodeRequest.from_slice(remove.fields)
+    removed.list_id.should eq(12_u16)
+    removed.node_id.should eq(0xB101_u64)
+    removed.endpoint_id.should eq(2_u16)
+  end
+
+  it "rejects invalid endpoint Binding targets before CASE" do
+    JfCli.parse_binding_command("add-binding-to-endpoint-for-node", ["0xB101"]).should be_nil
+    expect_raises(ArgumentError, /exactly one node or group/) do
+      JfCli.parse_binding_command("add-binding-to-endpoint-for-node",
+        ["0xB101", "2", "null", "null", "null", "null", "0xA101", "1"])
+    end
+    expect_raises(ArgumentError, /node binding requires/) do
+      JfCli.parse_binding_command("add-binding-to-endpoint-for-node",
+        ["0xB101", "2", "0xB102", "null", "null", "null", "0xA101", "1"])
+    end
+    expect_raises(ArgumentError, /group binding requires/) do
+      JfCli.parse_binding_command("add-binding-to-endpoint-for-node",
+        ["0xB101", "2", "null", "0x1234", "3", "null", "0xA101", "1"])
+    end
+  end
+
   it "encodes typed endpoint metadata and group membership commands" do
     update = JfCli.parse_endpoint_command("update-endpoint-for-node",
       ["0xB101", "2", "Dining switch", "0xA101", "1"]) ||
