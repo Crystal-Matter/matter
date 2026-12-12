@@ -52,8 +52,16 @@ describe Matter::Media::CmafDashManifest do
       Matter::Media::CmafIngestNaming::DashIfInterface1).render
     xml.scan(/initialization="\$RepresentationID\$\/header\.init"/).size.should eq(2)
     xml.scan(/media="\$RepresentationID\$\/segment_\$Number%04d\$\.m4s"/).size.should eq(2)
+    xml.includes?(%(availabilityStartTime="#{DashManifest::UNIX_EPOCH_START}")).should be_true
+    xml.includes?(%(<Period start="PT0S">)).should be_true
     xml.includes?(%(Representation id="camera%201")).should be_true
     xml.includes?(%(Representation id="mic%201")).should be_true
+  end
+
+  it "keeps the SDK-compatible MPD without Interface-1 availability start" do
+    xml = DashManifest.new("camera1", "avc1.42E01E", 128_000_u32,
+      64_u16, 64_u16, 1001_u32, [1000_u16]).render
+    xml.includes?("availabilityStartTime=").should be_false
   end
 
   it "rejects audio tracks with mismatched duration or the video track name" do

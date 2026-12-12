@@ -119,6 +119,9 @@ naming, pass `Matter::Media::CmafIngestNaming::DashIfInterface1` to both
 `CmafDashManifest.new` and `CmafIngestPublisher.new`. The MPD then advertises
 identical `initialization="$RepresentationID$/header.init"` and
 `media="$RepresentationID$/segment_$Number%04d$.m4s"` templates for all tracks.
+It also sets `availabilityStartTime="1970-01-01T00:00:00Z"` and keeps the Period
+start at zero for the Interface-1 synchronization recommendation in Ingest 1.2
+§6.2(16e). The independent dual-track peer checks the epoch value.
 The publisher sends `<track>/header.init` and the matching media objects. The
 SDK-compatible default remains available for peers using its literal init paths;
 the Interface-1 mode is verified by a separate independent HTTPS peer lane.
