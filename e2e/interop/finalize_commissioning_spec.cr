@@ -5,6 +5,14 @@ private alias JfaDevice = MatterJointFabricAdministrator::Device
 private alias CommissioningCluster = Matter::Cluster::GeneralCommissioning
 
 class FinalizationProbeDevice < JfaDevice
+  def save_finalization_for_spec(result : JfaDevice::JcmFinalizationResult) : Nil
+    save_finalization_result(result)
+  end
+
+  def inspect_finalization_for_spec(request : JfaDevice::CommandRequest) : JfaDevice::CommandResult
+    inspect_finalization_result(request)
+  end
+
   def finalize_for_spec(request : JfaDevice::CommandRequest) : Bytes?
     finalize_commissioning(request)
   end
@@ -56,6 +64,40 @@ private def completion_response(error : Matter::Commissioning::ErrorCode) : Matt
 end
 
 describe "SDK JFC standard ownership handoff command" do
+  it "replays only a matching, durably acknowledged Anchor result after restart" do
+    storage = Matter::Storage::Memory.new
+    device = FinalizationProbeDevice.new(storage: storage,
+      ip_addresses: [Socket::IPAddress.new("127.0.0.1", 0)], port: 0)
+    root = Bytes.new(65, 4_u8)
+    certificate = Bytes[0x15_u8, 0x30_u8, 0x01_u8]
+    pending = JfaDevice::JcmFinalizationResult.new("handoff-123", 0xA100_u64,
+      root, 0xB101_u64, certificate)
+    request = JfaDevice::CommandRequest.new("inspect-finalization-result", 0xB101_u64,
+      fabric_id: 0xA100_u64, root_public_key: root, nonce: "handoff-123")
+    device.save_finalization_for_spec(pending)
+    expect_raises(Matter::AuthenticationError, /No acknowledged finalization result/) do
+      device.inspect_finalization_for_spec(request)
+    end
+
+    device.save_finalization_for_spec(pending.acknowledged)
+    restarted = FinalizationProbeDevice.new(storage: storage,
+      ip_addresses: [Socket::IPAddress.new("127.0.0.1", 0)], port: 0)
+    restarted.inspect_finalization_for_spec(request).certificate.should eq(certificate)
+    wrong_node = JfaDevice::CommandRequest.new("inspect-finalization-result", 0xB102_u64,
+      fabric_id: 0xA100_u64, root_public_key: root, nonce: "handoff-123")
+    wrong_root = JfaDevice::CommandRequest.new("inspect-finalization-result", 0xB101_u64,
+      fabric_id: 0xA100_u64, root_public_key: Bytes.new(65, 5_u8), nonce: "handoff-123")
+    wrong_fabric = JfaDevice::CommandRequest.new("inspect-finalization-result", 0xB101_u64,
+      fabric_id: 0xA101_u64, root_public_key: root, nonce: "handoff-123")
+    wrong_nonce = JfaDevice::CommandRequest.new("inspect-finalization-result", 0xB101_u64,
+      fabric_id: 0xA100_u64, root_public_key: root, nonce: "handoff-124")
+    {wrong_node, wrong_root, wrong_fabric, wrong_nonce}.each do |mismatch|
+      expect_raises(Matter::AuthenticationError, /No acknowledged finalization result/) do
+        restarted.inspect_finalization_for_spec(mismatch)
+      end
+    end
+  end
+
   it "round trips the public Anchor identity for the live CSR verifier" do
     result = JfaDevice::CommandResult.new("ok", fabric_present: true,
       inspected_fabric_id: 41216_u64, inspected_root_public_key: Bytes[4_u8] + Bytes.new(64, 1_u8),

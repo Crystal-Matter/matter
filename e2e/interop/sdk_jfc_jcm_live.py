@@ -231,6 +231,9 @@ def run(args):
                 raise RuntimeError("Interrupted JCM wrote a completed cross-ICAC result")
             run_command([str(args.driver), "inspect-interrupted", str(bootstrap)],
                         logs / "crystal-jcm-pending-before-restart.log")
+            run_command([str(args.driver), "inspect-finalization", str(bootstrap),
+                         str(a_command), "missing"],
+                        logs / "crystal-jcm-no-unacknowledged-result.log")
             interrupted_anchor = inspect_identity(a_command)
             admins = interrupted_anchor.get("inspected_datastore_admin_entries")
             if admins is None or len(admins) != 1:
@@ -268,6 +271,9 @@ def run(args):
                 raise RuntimeError("Interrupted JCM promoted B in A Datastore after restart")
             run_command([str(args.driver), "inspect-interrupted", str(bootstrap)],
                         logs / "crystal-jcm-pending-after-restart.log")
+            run_command([str(args.driver), "inspect-finalization", str(bootstrap),
+                         str(a_command), "missing"],
+                        logs / "crystal-jcm-no-unacknowledged-result-after-restart.log")
             print("PASS: official SDK JFC AddICAC interruption preserved A pending state "
                   "and rolled B back before CommissioningComplete", flush=True)
             return
@@ -283,6 +289,9 @@ def run(args):
                 raise RuntimeError("Lost-result JCM wrote a completed cross-ICAC result")
             run_command([str(args.driver), "inspect-interrupted", str(bootstrap)],
                         logs / "crystal-jcm-post-complete-pending.log")
+            run_command([str(args.driver), "inspect-finalization", str(bootstrap),
+                         str(a_command), "acknowledged"],
+                        logs / "crystal-jcm-acknowledged-result.log")
             pending_anchor = inspect_identity(a_command)
             pending_admins = pending_anchor.get("inspected_datastore_admin_entries")
             if pending_admins is None or len(pending_admins) != 1:
@@ -302,8 +311,6 @@ def run(args):
                     committed_b.get("inspected_administrator_fabric_index") != 2 or \
                     not committed_b.get("inspected_cross_signed_icac"):
                 raise RuntimeError("B did not durably commit the joined fabric before the lost result")
-            recovery_icac = logs / "b-durable-cross-icac.tlv"
-            recovery_icac.write_bytes(committed_b["inspected_cross_signed_icac"])
             fabric_read = jfc.command("operationalcredentials read fabrics 11 0")
             jfc.expect(r"Fabrics:\s*1\s+entries", 90, fabric_read)
             jfc.expect(JFC_PROMPT_PATTERN, 30, fabric_read)
@@ -317,10 +324,12 @@ def run(args):
             a.start_background_drain()
             run_command([str(args.driver), "inspect-interrupted", str(bootstrap)],
                         logs / "crystal-jcm-post-complete-pending-after-restart.log")
+            run_command([str(args.driver), "inspect-finalization", str(bootstrap),
+                         str(a_command), "acknowledged"],
+                        logs / "crystal-jcm-acknowledged-result-after-restart.log")
             recovering_env = crystal_dcl_env.copy()
             recovering_env["MATTER_JCM_TEST_SKIP_ANCHOR_COMMISSION"] = "1"
             recovering_env["MATTER_JCM_TEST_RESUME_AFTER_COMPLETE"] = "1"
-            recovering_env["MATTER_JCM_TEST_RECOVERY_ICAC_PATH"] = str(recovery_icac)
             run_command([str(args.driver), "commission", str(bootstrap), a_code, b_code,
                          str(b_root), str(a_exchange), str(a_command), str(cross_icac),
                          "5540", "5541"], logs / "crystal-jcm-post-complete-recovered.log",

@@ -94,6 +94,36 @@ module SdkJfcJcmDriver
     puts "PASS: interrupted SDK JFC handoff remains pending without a commissioned B node"
   end
 
+  def inspect_finalization(state_path : String, command_path : String,
+                           expected : String) : Nil
+    state_store = store(state_path)
+    fabric, nonce = begin
+      state = state_store.load
+      fabric = state.fabric || raise Matter::ConfigurationError.new("A Anchor fabric is unavailable")
+      handoff = state.pending_handoffs.find(&.node_id.==(B_JOINED_ID)) ||
+                raise Matter::CommissioningError.new("JCM pending handoff is unavailable")
+      {fabric, handoff.nonce}
+    ensure
+      state_store.backend.close if state_store.backend.open?
+    end
+    result = command(command_path, MatterJointFabricAdministrator::Device::CommandRequest.new(
+      "inspect-finalization-result", B_JOINED_ID, fabric_id: fabric.fabric_id,
+      root_public_key: fabric.root_public_key, nonce: nonce))
+    case expected
+    when "missing"
+      unless result.status == "error" && result.certificate.nil?
+        raise Matter::CommissioningError.new("Anchor exposed an unacknowledged JCM result")
+      end
+    when "acknowledged"
+      unless result.status == "ok" && result.nonce == nonce && result.certificate
+        raise Matter::CommissioningError.new("Anchor lost the acknowledged JCM result")
+      end
+    else
+      raise Matter::ConfigurationError.new("Unknown finalization expectation")
+    end
+    puts "PASS: Anchor finalization result is #{expected} for the pending nonce"
+  end
+
   private def command(path : String, request : MatterJointFabricAdministrator::Device::CommandRequest) : MatterJointFabricAdministrator::Device::CommandResult
     File.delete?(path)
     backend = Matter::Storage::YamlFile.new(path)
@@ -152,12 +182,12 @@ module SdkJfcJcmDriver
 
   private def completed_handoff_lookup(client : Matter::Controller::Client,
                                        fabric : Matter::Controller::FabricInfo,
-                                       b_peer : Socket::IPAddress) : Matter::Controller::JointCommissioning::Workflow::HandoffResultLookup
+                                       b_peer : Socket::IPAddress,
+                                       command_path : String) : Matter::Controller::JointCommissioning::Workflow::HandoffResultLookup
     ->(nonce : String) {
-      # The cross-ICAC is stored by B's host, not in its NOCs attribute: the
-      # latter carries B's operational signing chain. Require fresh A-fabric
-      # CASE and the joined Administrator index before accepting B's durable
-      # host witness for nonce-bound validation by resume_pending.
+      # Confirm B committed the joined fabric over fresh A-fabric CASE. The
+      # cross-ICAC itself comes from A's nonce-scoped, acknowledged result
+      # journal through the authenticated private Anchor host channel.
       session = Matter::Controller::Pairing::CasePairing.new.pair(client, b_peer, fabric,
         peer_node_id: B_JOINED_ID, timeout: OPERATION_TIMEOUT)
       im = Matter::Controller::ImClient.new(client, OPERATION_TIMEOUT)
@@ -176,11 +206,15 @@ module SdkJfcJcmDriver
       unless nocs.any?(&.fabric_index.==(index))
         raise Matter::AuthenticationError.new("B's joined operational credentials are unavailable over CASE")
       end
-      witness_path = ENV["MATTER_JCM_TEST_RECOVERY_ICAC_PATH"]? ||
-                     raise Matter::ConfigurationError.new("B's durable cross-ICAC witness path is unavailable")
-      certificate = File.read(witness_path).to_slice.dup
-      Matter::Controller::JointCommissioning::Workflow::HandoffResult.new(nonce, certificate)
-        .as(Matter::Controller::JointCommissioning::Workflow::HandoffResult?)
+      result = command(command_path, MatterJointFabricAdministrator::Device::CommandRequest.new(
+        "inspect-finalization-result", B_JOINED_ID, fabric_id: fabric.fabric_id,
+        root_public_key: fabric.root_public_key, nonce: nonce))
+      if result.status == "ok" && result.nonce == nonce && result.certificate
+        Matter::Controller::JointCommissioning::Workflow::HandoffResult.new(nonce,
+          result.certificate.as(Bytes)).as(Matter::Controller::JointCommissioning::Workflow::HandoffResult?)
+      else
+        nil.as(Matter::Controller::JointCommissioning::Workflow::HandoffResult?)
+      end
     }
   end
 
@@ -243,7 +277,7 @@ module SdkJfcJcmDriver
       consent = ENV["MATTER_JCM_TEST_CONSENT"]? != "deny"
       resuming = ENV["MATTER_JCM_TEST_RESUME_AFTER_COMPLETE"]? == "1"
       handoff_lookup = if resuming
-                         completed_handoff_lookup(client, fabric, b_peer)
+                         completed_handoff_lookup(client, fabric, b_peer, command_path)
                        end
       workflow = Matter::Controller::JointCommissioning::Workflow.new(
         state_store, fabric.fabric_id, fabric.root_public_key, fabric.controller_node_id,
@@ -373,12 +407,14 @@ when "verify-csr"
   SdkJfcJcmDriver.verify_csr(ARGV[0], ARGV[1])
 when "inspect-interrupted"
   SdkJfcJcmDriver.inspect_interrupted(ARGV[0])
+when "inspect-finalization"
+  SdkJfcJcmDriver.inspect_finalization(ARGV[0], ARGV[1], ARGV[2])
 when "commission"
   SdkJfcJcmDriver.commission(ARGV[0], ARGV[1], ARGV[2], ARGV[3], ARGV[4], ARGV[5],
     ARGV[6], ARGV[7].to_i, ARGV[8].to_i, ARGV[9]?)
 when "probe-dcl"
   SdkJfcJcmDriver.probe_dcl(ARGV[0], ARGV[1].to_i, ARGV[2], ARGV[3])
 else
-  STDERR.puts "Usage: sdk_jfc_jcm_driver {setup|verify-csr|inspect-interrupted|commission|probe-dcl} ..."
+  STDERR.puts "Usage: sdk_jfc_jcm_driver {setup|verify-csr|inspect-interrupted|inspect-finalization|commission|probe-dcl} ..."
   exit 2
 end
