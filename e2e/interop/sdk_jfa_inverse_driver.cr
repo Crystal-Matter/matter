@@ -321,6 +321,30 @@ module SdkJfaInverseDriver
       unless anchor_id.as_u64 == SDK_JFA_ID
         raise Matter::ProtocolError.new("SDK Datastore AnchorNodeID differs from commissioned JFA")
       end
+      cli_root = IO::Memory.new
+      unless ChipTool::Commands::JointFabric.read_datastore(chip_context,
+               ["anchor-root-ca", SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s], cli_root) == 0 &&
+             cli_root.to_s.strip == "AnchorRootCA: 0x#{fabric.root_cert.hexstring}"
+        raise Matter::ProtocolError.new("Crystal chip-tool decoded a different SDK JFA AnchorRootCA")
+      end
+      vendor = attribute(im, session, peer,
+        Matter::Cluster::JointFabricDatastore::CLUSTER_ID,
+        Matter::Cluster::JointFabricDatastore::ATTR_ANCHOR_VENDOR_ID)
+      cli_vendor = IO::Memory.new
+      unless ChipTool::Commands::JointFabric.read_datastore(chip_context,
+               ["anchor-vendor-id", SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s], cli_vendor) == 0 &&
+             cli_vendor.to_s.strip == "AnchorVendorID: 0x#{UInt16.from_tlv(vendor.to_slice).to_s(16)}"
+        raise Matter::ProtocolError.new("Crystal chip-tool decoded a different SDK JFA AnchorVendorID")
+      end
+      name = attribute(im, session, peer,
+        Matter::Cluster::JointFabricDatastore::CLUSTER_ID,
+        Matter::Cluster::JointFabricDatastore::ATTR_FRIENDLY_NAME)
+      cli_name = IO::Memory.new
+      unless ChipTool::Commands::JointFabric.read_datastore(chip_context,
+               ["friendly-name", SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s], cli_name) == 0 &&
+             cli_name.to_s.strip == "FriendlyName: #{String.from_tlv(name.to_slice)}"
+        raise Matter::ProtocolError.new("Crystal chip-tool decoded a different SDK JFA FriendlyName")
+      end
       entries = admin_list(im, session, peer)
       unless entries.any? { |entry| entry.node_id == SDK_JFA_ID && entry.vendor_id == TEST_VENDOR_ID }
         raise Matter::ProtocolError.new("SDK Datastore AdminList omitted Anchor JFA")

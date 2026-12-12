@@ -14,7 +14,7 @@ module ChipTool
         Registry.register("jointfabricadministrator", "read", "Read AdministratorFabricIndex") do |ctx, args|
           read_administrator(ctx, args)
         end
-        Registry.register("jointfabricdatastore", "read", "Read AnchorNodeID, Status, AdminList, NodeList, GroupList, GroupKeySetList, NodeKeySetList, NodeACLList, EndpointGroupIDList, EndpointBindingList, or NodeEndpointList") do |ctx, args|
+        Registry.register("jointfabricdatastore", "read", "Read AnchorRootCA, AnchorNodeID, AnchorVendorID, FriendlyName, Status, AdminList, NodeList, GroupList, GroupKeySetList, NodeKeySetList, NodeACLList, EndpointGroupIDList, EndpointBindingList, or NodeEndpointList") do |ctx, args|
           read_datastore(ctx, args)
         end
       end
@@ -35,11 +35,14 @@ module ChipTool
       end
 
       def read_datastore(ctx : Context, args : Array(String), output : IO = STDOUT) : Int32
-        parsed = parse_args(args, "jointfabricdatastore read <anchor-node-id|status|admin-list|node-list|group-list|group-key-set-list|node-key-set-list|node-acl-list|endpoint-group-id-list|endpoint-binding-list|node-endpoint-list>")
+        parsed = parse_args(args, "jointfabricdatastore read <anchor-root-ca|anchor-node-id|anchor-vendor-id|friendly-name|status|admin-list|node-list|group-list|group-key-set-list|node-key-set-list|node-acl-list|endpoint-group-id-list|endpoint-binding-list|node-endpoint-list>")
         return 2 unless parsed
         attribute, node_id, endpoint_id = parsed
         attribute_id = case attribute
+                       when "anchor-root-ca"         then Datastore::ATTR_ANCHOR_ROOT_CA
                        when "anchor-node-id"         then Datastore::ATTR_ANCHOR_NODE_ID
+                       when "anchor-vendor-id"       then Datastore::ATTR_ANCHOR_VENDOR_ID
+                       when "friendly-name"          then Datastore::ATTR_FRIENDLY_NAME
                        when "status"                 then Datastore::ATTR_STATUS
                        when "admin-list"             then Datastore::ATTR_ADMIN_LIST
                        when "node-list"              then Datastore::ATTR_NODE_LIST
@@ -51,12 +54,15 @@ module ChipTool
                        when "endpoint-binding-list"  then Datastore::ATTR_ENDPOINT_BINDING_LIST
                        when "node-endpoint-list"     then Datastore::ATTR_NODE_ENDPOINT_LIST
                        else
-                         STDERR.puts "Unsupported attribute: #{attribute} (supported: anchor-node-id, status, admin-list, node-list, group-list, group-key-set-list, node-key-set-list, node-acl-list, endpoint-group-id-list, endpoint-binding-list, node-endpoint-list)"
+                         STDERR.puts "Unsupported attribute: #{attribute} (supported: anchor-root-ca, anchor-node-id, anchor-vendor-id, friendly-name, status, admin-list, node-list, group-list, group-key-set-list, node-key-set-list, node-acl-list, endpoint-group-id-list, endpoint-binding-list, node-endpoint-list)"
                          return 2
                        end
 
         value = read_attribute(ctx, node_id, endpoint_id, Datastore::CLUSTER_ID, attribute_id)
         output.puts case attribute
+        when "anchor-root-ca"         then format_anchor_root_ca(value)
+        when "anchor-vendor-id"       then format_anchor_vendor_id(value)
+        when "friendly-name"          then format_friendly_name(value)
         when "status"                 then format_status(value)
         when "admin-list"             then format_admin_list(value)
         when "node-list"              then format_node_list(value)
@@ -78,6 +84,18 @@ module ChipTool
 
       def format_anchor_node_id(value : TLV::Any) : String
         "AnchorNodeID: 0x#{value.as_u64.to_s(16)}"
+      end
+
+      def format_anchor_root_ca(value : TLV::Any) : String
+        "AnchorRootCA: 0x#{Bytes.from_tlv(value.to_slice).hexstring}"
+      end
+
+      def format_anchor_vendor_id(value : TLV::Any) : String
+        "AnchorVendorID: 0x#{UInt16.from_tlv(value.to_slice).to_s(16)}"
+      end
+
+      def format_friendly_name(value : TLV::Any) : String
+        "FriendlyName: #{String.from_tlv(value.to_slice)}"
       end
 
       def format_status(value : TLV::Any) : String
