@@ -14,7 +14,7 @@ module ChipTool
         Registry.register("jointfabricadministrator", "read", "Read AdministratorFabricIndex") do |ctx, args|
           read_administrator(ctx, args)
         end
-        Registry.register("jointfabricdatastore", "read", "Read AnchorNodeID, Status, AdminList, NodeList, GroupList, GroupKeySetList, NodeKeySetList, EndpointGroupIDList, or EndpointBindingList") do |ctx, args|
+        Registry.register("jointfabricdatastore", "read", "Read AnchorNodeID, Status, AdminList, NodeList, GroupList, GroupKeySetList, NodeKeySetList, EndpointGroupIDList, EndpointBindingList, or NodeEndpointList") do |ctx, args|
           read_datastore(ctx, args)
         end
       end
@@ -35,7 +35,7 @@ module ChipTool
       end
 
       def read_datastore(ctx : Context, args : Array(String), output : IO = STDOUT) : Int32
-        parsed = parse_args(args, "jointfabricdatastore read <anchor-node-id|status|admin-list|node-list|group-list|group-key-set-list|node-key-set-list|endpoint-group-id-list|endpoint-binding-list>")
+        parsed = parse_args(args, "jointfabricdatastore read <anchor-node-id|status|admin-list|node-list|group-list|group-key-set-list|node-key-set-list|endpoint-group-id-list|endpoint-binding-list|node-endpoint-list>")
         return 2 unless parsed
         attribute, node_id, endpoint_id = parsed
         attribute_id = case attribute
@@ -48,8 +48,9 @@ module ChipTool
                        when "node-key-set-list"      then Datastore::ATTR_NODE_KEY_SET_LIST
                        when "endpoint-group-id-list" then Datastore::ATTR_ENDPOINT_GROUP_ID_LIST
                        when "endpoint-binding-list"  then Datastore::ATTR_ENDPOINT_BINDING_LIST
+                       when "node-endpoint-list"     then Datastore::ATTR_NODE_ENDPOINT_LIST
                        else
-                         STDERR.puts "Unsupported attribute: #{attribute} (supported: anchor-node-id, status, admin-list, node-list, group-list, group-key-set-list, node-key-set-list, endpoint-group-id-list, endpoint-binding-list)"
+                         STDERR.puts "Unsupported attribute: #{attribute} (supported: anchor-node-id, status, admin-list, node-list, group-list, group-key-set-list, node-key-set-list, endpoint-group-id-list, endpoint-binding-list, node-endpoint-list)"
                          return 2
                        end
 
@@ -63,6 +64,7 @@ module ChipTool
         when "node-key-set-list"      then format_node_key_set_list(value)
         when "endpoint-group-id-list" then format_endpoint_group_id_list(value)
         when "endpoint-binding-list"  then format_endpoint_binding_list(value)
+        when "node-endpoint-list"     then format_node_endpoint_list(value)
         else                               format_anchor_node_id(value)
         end
         0
@@ -188,6 +190,18 @@ module ChipTool
             io << ", State: " << status.state
             io << ", Updated: " << status.update_timestamp
             io << ", FailureCode: " << status.failure_code
+          end
+        end
+      end
+
+      def format_node_endpoint_list(value : TLV::Any) : String
+        entries = Array(Datastore::DatastoreEndpointEntryStruct).from_tlv(value.to_slice)
+        String.build do |io|
+          io << "NodeEndpointList: " << entries.size << " entries"
+          entries.each do |entry|
+            io << '\n' << "  NodeID: 0x" << entry.node_id.to_s(16)
+            io << ", EndpointID: " << entry.endpoint_id
+            io << ", FriendlyName: " << entry.friendly_name
           end
         end
       end

@@ -159,4 +159,17 @@ describe ChipTool::Commands::JointFabric do
                "  NodeID: 0xa204, EndpointID: 2, ListID: 4, TargetNode: null, TargetGroup: 0x1234, TargetEndpoint: null, TargetCluster: 0x6, State: CommitFailed, Updated: 456, FailureCode: 7"
     ChipTool::Commands::JointFabric.format_endpoint_binding_list(value).should eq(expected)
   end
+
+  it "decodes and prints typed Datastore node endpoints" do
+    first = Jfd::DatastoreEndpointEntryStruct.new(1_u16, 0xA203_u64, "Kitchen switch")
+    second = Jfd::DatastoreEndpointEntryStruct.new(2_u16, 0xA204_u64, "Hall sensor")
+    report = joint_fabric_attribute_report(1_u16, Jfd::CLUSTER_ID,
+      Jfd::ATTR_NODE_ENDPOINT_LIST, TLV::Any.from_slice([first, second].to_tlv))
+    value = ChipTool::Commands::JointFabric.extract_attribute(report, 1_u16,
+      Jfd::CLUSTER_ID, Jfd::ATTR_NODE_ENDPOINT_LIST)
+    expected = "NodeEndpointList: 2 entries\n" +
+               "  NodeID: 0xa203, EndpointID: 1, FriendlyName: Kitchen switch\n" +
+               "  NodeID: 0xa204, EndpointID: 2, FriendlyName: Hall sensor"
+    ChipTool::Commands::JointFabric.format_node_endpoint_list(value).should eq(expected)
+  end
 end
