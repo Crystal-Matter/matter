@@ -18,7 +18,8 @@ end
 describe ChipTool::Commands::JointFabric do
   it "encodes typed Joint Fabric Datastore group lifecycle commands" do
     add = JfCli.parse_group_command("add-group", ["0x1234", "Kitchen group", "12", "null", "null",
-                                                  "view", "0xA101", "1"]).not_nil!
+                                                  "view", "0xA101", "1"]) ||
+          raise Matter::ProtocolError.new("add-group argument parsing failed")
     add.command_id.should eq(Jfd::CMD_ADD_GROUP)
     add.node_id.should eq(0xA101_u64)
     add.endpoint_id.should eq(1_u16)
@@ -31,7 +32,8 @@ describe ChipTool::Commands::JointFabric do
     added.group_permission.should eq(Jfd::DatastoreAccessControlEntryPrivilegeEnum::View)
 
     update = JfCli.parse_group_command("update-group", ["0x1234", "Kitchen group updated", "null",
-                                                        "0x4567", "2", "manage", "0xA101", "1"]).not_nil!
+                                                        "0x4567", "2", "manage", "0xA101", "1"]) ||
+             raise Matter::ProtocolError.new("update-group argument parsing failed")
     update.command_id.should eq(Jfd::CMD_UPDATE_GROUP)
     updated = Jfd::UpdateGroupRequest.from_slice(update.fields)
     updated.group_id.should eq(0x1234_u16)
@@ -41,7 +43,8 @@ describe ChipTool::Commands::JointFabric do
     updated.group_cat_version.should eq(2_u16)
     updated.group_permission.should eq(Jfd::DatastoreAccessControlEntryPrivilegeEnum::Manage)
 
-    remove = JfCli.parse_group_command("remove-group", ["0x1234", "0xA101", "1"]).not_nil!
+    remove = JfCli.parse_group_command("remove-group", ["0x1234", "0xA101", "1"]) ||
+             raise Matter::ProtocolError.new("remove-group argument parsing failed")
     remove.command_id.should eq(Jfd::CMD_REMOVE_GROUP)
     Jfd::RemoveGroupRequest.from_slice(remove.fields).group_id.should eq(0x1234_u16)
   end
