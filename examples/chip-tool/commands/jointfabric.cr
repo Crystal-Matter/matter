@@ -9,6 +9,7 @@ module ChipTool
 
       alias Administrator = Matter::Cluster::JointFabricAdministrator
       alias Datastore = Matter::Cluster::JointFabricDatastore
+      record GroupInvocation, command_id : UInt32, fields : Bytes, node_id : UInt64, endpoint_id : UInt16
 
       def register : Nil
         Registry.register("jointfabricadministrator", "read", "Read AdministratorFabricIndex") do |ctx, args|
@@ -16,6 +17,11 @@ module ChipTool
         end
         Registry.register("jointfabricdatastore", "read", "Read AnchorRootCA, AnchorNodeID, AnchorVendorID, FriendlyName, Status, AdminList, NodeList, GroupList, GroupKeySetList, NodeKeySetList, NodeACLList, EndpointGroupIDList, EndpointBindingList, or NodeEndpointList") do |ctx, args|
           read_datastore(ctx, args)
+        end
+        {"add-group", "update-group", "remove-group"}.each do |action|
+          Registry.register("jointfabricdatastore", action, "#{action} on the Joint Fabric Datastore") do |ctx, args|
+            run_group_command(ctx, action, args)
+          end
         end
       end
 
@@ -76,6 +82,113 @@ module ChipTool
         else                               format_anchor_node_id(value)
         end
         0
+      end
+
+      def run_group_command(ctx : Context, action : String, args : Array(String), output : IO = STDOUT) : Int32
+        invocation = parse_group_command(action, args)
+        return 2 unless invocation
+        invoke_datastore(ctx, invocation, action)
+        output.puts "#{action}: OK"
+        0
+      end
+
+      def parse_group_command(action : String, args : Array(String)) : GroupInvocation?
+        expected = action == "remove-group" ? 3 : 8
+        unless {"add-group", "update-group", "remove-group"}.includes?(action) && args.size == expected
+          fields = case action
+                   when "add-group"
+                     "<group-id> <friendly-name> <key-set-id|null> <group-cat|null> <group-cat-version|null> <permission>"
+                   when "update-group"
+                     "<group-id> <friendly-name|null> <key-set-id|null> <group-cat|null> <group-cat-version|null> <permission|null>"
+                   else
+                     "<group-id>"
+                   end
+          STDERR.puts "Usage: jointfabricdatastore #{action} #{fields} <node-id> <endpoint-id>"
+          return
+        end
+
+        group_id = parse_required_u16(args[0], "group-id")
+        node_id = parse_u64(args[-2]) || raise ArgumentError.new("invalid node-id: #{args[-2]}")
+        endpoint_id = parse_required_u16(args[-1], "endpoint-id")
+
+        case action
+        when "add-group"
+          raise ArgumentError.new("add-group requires a friendly name") if args[1] == "null"
+          permission = parse_permission(args[5]) || raise ArgumentError.new("add-group requires a permission")
+          request = Datastore::AddGroupRequest.new(group_id, args[1],
+            parse_nullable_u16(args[2], "key-set-id"), parse_nullable_u16(args[3], "group-cat"),
+            parse_nullable_u16(args[4], "group-cat-version"), permission)
+          GroupInvocation.new(Datastore::CMD_ADD_GROUP, request.to_slice, node_id, endpoint_id)
+        when "update-group"
+          request = Datastore::UpdateGroupRequest.new(group_id, nullable_string(args[1]),
+            parse_nullable_u16(args[2], "key-set-id"), parse_nullable_u16(args[3], "group-cat"),
+            parse_nullable_u16(args[4], "group-cat-version"), parse_permission(args[5]))
+          GroupInvocation.new(Datastore::CMD_UPDATE_GROUP, request.to_slice, node_id, endpoint_id)
+        else
+          request = Datastore::RemoveGroupRequest.new(group_id)
+          GroupInvocation.new(Datastore::CMD_REMOVE_GROUP, request.to_slice, node_id, endpoint_id)
+        end
+      end
+
+      private def nullable_string(value : String) : String?
+        value == "null" ? nil : value
+      end
+
+      private def parse_permission(value : String) : Datastore::DatastoreAccessControlEntryPrivilegeEnum?
+        case value.downcase
+        when "null"       then nil
+        when "view"       then Datastore::DatastoreAccessControlEntryPrivilegeEnum::View
+        when "operate"    then Datastore::DatastoreAccessControlEntryPrivilegeEnum::Operate
+        when "manage"     then Datastore::DatastoreAccessControlEntryPrivilegeEnum::Manage
+        when "administer" then Datastore::DatastoreAccessControlEntryPrivilegeEnum::Administer
+        else                   raise ArgumentError.new("invalid permission: #{value}")
+        end
+      end
+
+      private def parse_required_u16(value : String, name : String) : UInt16
+        parsed = if value.starts_with?("0x") || value.starts_with?("0X")
+                   value[2..].to_u16?(16)
+                 else
+                   value.to_u16?
+                 end
+        parsed || raise ArgumentError.new("invalid #{name}: #{value}")
+      end
+
+      private def parse_nullable_u16(value : String, name : String) : UInt16?
+        value == "null" ? nil : parse_required_u16(value, name)
+      end
+
+      private def invoke_datastore(ctx : Context, invocation : GroupInvocation, action : String) : Nil
+        store = ctx.state_store
+        state = store.load
+        fabric = state.fabric || raise Matter::CommissioningError.new("No controller fabric found; run `pairing code ...` first")
+        peer = Matter::Controller::OperationalPeerResolver.new.resolve(state, fabric, invocation.node_id, ctx.timeout)
+
+        borrowed_controller = ctx.client
+        controller = borrowed_controller || Matter::Controller::Client.new(
+          counter_lease: store.counter_lease(state.commissioner_node_id))
+        begin
+          session = ctx.case_pairing.pair(controller, peer, fabric,
+            peer_node_id: invocation.node_id, timeout: ctx.timeout)
+          store.update do |current|
+            current.record_node(fabric.fabric_id, Matter::Controller::NodeInfo.new(invocation.node_id,
+              Matter::Controller::OperationalPeerResolver.address_hint(peer), peer.port),
+              fabric.root_public_key, fabric.controller_node_id)
+          end
+          response = Matter::Controller::ImClient.new(controller, ctx.timeout).invoke(
+            session: session, peer: peer, endpoint_id: invocation.endpoint_id,
+            cluster_id: Datastore::CLUSTER_ID, command_id: invocation.command_id,
+            fields: invocation.fields)
+          entry = Matter::Controller::ImClient.single_invoke_response!(response, action)
+          status = entry.command_status.try(&.status) ||
+                   raise Matter::ProtocolError.new("#{action} omitted command status")
+          unless status.status == Matter::InteractionModel::StatusCode::Success.value
+            raise Matter::ClusterError.from_wire("#{action} failed (status=#{status.status})",
+              status.status, status.cluster_status)
+          end
+        ensure
+          controller.close unless borrowed_controller
+        end
       end
 
       def format_administrator_fabric_index(value : TLV::Any) : String

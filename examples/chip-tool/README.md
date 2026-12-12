@@ -91,6 +91,9 @@ Datastore access can also inspect the Anchor node and Datastore status:
 ./bin/chip-tool-crystal jointfabricdatastore read endpoint-group-id-list 0xA101 1
 ./bin/chip-tool-crystal jointfabricdatastore read endpoint-binding-list 0xA101 1
 ./bin/chip-tool-crystal jointfabricdatastore read node-endpoint-list 0xA101 1
+./bin/chip-tool-crystal jointfabricdatastore add-group 0x1234 "Kitchen lights" null null null view 0xA101 1
+./bin/chip-tool-crystal jointfabricdatastore update-group 0x1234 "Kitchen and dining lights" null null null null 0xA101 1
+./bin/chip-tool-crystal jointfabricdatastore remove-group 0x1234 0xA101 1
 ```
 
 These commands use the selected controller fabric and its CASE credentials.
@@ -107,4 +110,11 @@ is omitted.
 `endpoint-group-id-list` prints each node endpoint's group ID and delivery status.
 `endpoint-binding-list` prints each node endpoint's binding target, list ID, and delivery status.
 `node-endpoint-list` prints each discovered node endpoint and its friendly name.
+The group commands create, update, and remove a Datastore group over CASE.
+`add-group` and `update-group` take group ID, friendly name, key set ID, GroupCAT,
+GroupCAT version, permission, node ID, and endpoint ID in that order. Use `null`
+for an unset optional field; an added group requires a friendly name and a
+permission. Permissions are `view`, `operate`, `manage`, or `administer`.
+`remove-group` takes group ID, node ID, and endpoint ID. Numeric IDs accept
+decimal or `0x` hex notation.
 
