@@ -725,6 +725,17 @@ module SdkJfaInverseDriver
       end
       committed_binding = binding_entry ||
                           raise Matter::ProtocolError.new("SDK JFA committed binding entry disappeared")
+      cli_bindings = IO::Memory.new
+      unless ChipTool::Commands::JointFabric.read_datastore(chip_context,
+               ["endpoint-binding-list", SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s], cli_bindings) == 0
+        raise Matter::ProtocolError.new("Crystal chip-tool could not read the SDK JFA EndpointBindingList")
+      end
+      expected_binding = "NodeID: 0x#{TEST_LIVE_NODE_ID.to_s(16)}, EndpointID: #{SWITCH_ENDPOINT}, " +
+                         "ListID: #{committed_binding.list_id}, TargetNode: 0x#{TEST_BINDING_NODE_ID.to_s(16)}, " +
+                         "TargetGroup: null, TargetEndpoint: #{SWITCH_ENDPOINT}, TargetCluster: null, State: Committed"
+      unless cli_bindings.to_s.includes?(expected_binding)
+        raise Matter::ProtocolError.new("Crystal chip-tool did not decode the committed SDK JFA endpoint binding")
+      end
       verify_nonempty_fetch = ENV["MATTER_INTEROP_VERIFY_NONEMPTY_BINDING_FETCH"]? == "1"
       expected_switch_bindings = initial_switch_bindings
       if verify_nonempty_fetch
@@ -784,6 +795,14 @@ module SdkJfaInverseDriver
                                          "live targets=#{switch_binding_targets(im, switch_session, switch_peer).inspect}")
         end
         sleep 1.second
+      end
+      cli_bindings = IO::Memory.new
+      unless ChipTool::Commands::JointFabric.read_datastore(chip_context,
+               ["endpoint-binding-list", SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s], cli_bindings) == 0
+        raise Matter::ProtocolError.new("Crystal chip-tool could not reread the SDK JFA EndpointBindingList")
+      end
+      if cli_bindings.to_s.includes?(expected_binding)
+        raise Matter::ProtocolError.new("Crystal chip-tool still shows the removed SDK JFA endpoint binding")
       end
       final_endpoint_bindings = endpoint_binding_list(im, session, peer)
       final_switch_bindings = switch_binding_targets(im, switch_session, switch_peer)

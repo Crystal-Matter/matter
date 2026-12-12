@@ -139,4 +139,24 @@ describe ChipTool::Commands::JointFabric do
                "  NodeID: 0xa204, EndpointID: 2, GroupID: 0x1235, State: CommitFailed, Updated: 456, FailureCode: 7"
     ChipTool::Commands::JointFabric.format_endpoint_group_id_list(value).should eq(expected)
   end
+
+  it "decodes and prints typed Datastore endpoint bindings with nullable targets" do
+    node_target = Jfd::DatastoreBindingTargetStruct.new(node: 0xA205_u64, endpoint: 1_u16)
+    group_target = Jfd::DatastoreBindingTargetStruct.new(group: 0x1234_u16,
+      cluster: Matter::Cluster::OnOff::CLUSTER_ID)
+    committed = Jfd::DatastoreEndpointBindingEntryStruct.new(0xA203_u64, 1_u16, 3_u16,
+      node_target, Jfd::DatastoreStatusEntryStruct.new(Jfd::DatastoreStateEnum::Committed,
+      123_u32, Jfd::NO_FAILURE_CODE))
+    failed = Jfd::DatastoreEndpointBindingEntryStruct.new(0xA204_u64, 2_u16, 4_u16,
+      group_target, Jfd::DatastoreStatusEntryStruct.new(Jfd::DatastoreStateEnum::CommitFailed,
+      456_u32, 7_u8))
+    report = joint_fabric_attribute_report(1_u16, Jfd::CLUSTER_ID,
+      Jfd::ATTR_ENDPOINT_BINDING_LIST, TLV::Any.from_slice([committed, failed].to_tlv))
+    value = ChipTool::Commands::JointFabric.extract_attribute(report, 1_u16,
+      Jfd::CLUSTER_ID, Jfd::ATTR_ENDPOINT_BINDING_LIST)
+    expected = "EndpointBindingList: 2 entries\n" +
+               "  NodeID: 0xa203, EndpointID: 1, ListID: 3, TargetNode: 0xa205, TargetGroup: null, TargetEndpoint: 1, TargetCluster: null, State: Committed, Updated: 123, FailureCode: 0\n" +
+               "  NodeID: 0xa204, EndpointID: 2, ListID: 4, TargetNode: null, TargetGroup: 0x1234, TargetEndpoint: null, TargetCluster: 0x6, State: CommitFailed, Updated: 456, FailureCode: 7"
+    ChipTool::Commands::JointFabric.format_endpoint_binding_list(value).should eq(expected)
+  end
 end
