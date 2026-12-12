@@ -4,6 +4,7 @@ require "../../examples/chip-tool/commands/jointfabric"
 
 private alias Jfa = Matter::Cluster::JointFabricAdministrator
 private alias Jfd = Matter::Cluster::JointFabricDatastore
+private alias JfCli = ChipTool::Commands::JointFabric
 
 private def joint_fabric_attribute_report(endpoint_id : UInt16, cluster_id : UInt32,
                                           attribute_id : UInt32, value : TLV::Any) : Matter::InteractionModel::ReportDataMessage
@@ -15,6 +16,51 @@ private def joint_fabric_attribute_report(endpoint_id : UInt16, cluster_id : UIn
 end
 
 describe ChipTool::Commands::JointFabric do
+  it "encodes typed Joint Fabric Datastore group lifecycle commands" do
+    add = JfCli.parse_group_command("add-group", ["0x1234", "Kitchen group", "12", "null", "null",
+                                                  "view", "0xA101", "1"]).not_nil!
+    add.command_id.should eq(Jfd::CMD_ADD_GROUP)
+    add.node_id.should eq(0xA101_u64)
+    add.endpoint_id.should eq(1_u16)
+    added = Jfd::AddGroupRequest.from_slice(add.fields)
+    added.group_id.should eq(0x1234_u16)
+    added.friendly_name.should eq("Kitchen group")
+    added.group_key_set_id.should eq(12_u16)
+    added.group_cat.should be_nil
+    added.group_cat_version.should be_nil
+    added.group_permission.should eq(Jfd::DatastoreAccessControlEntryPrivilegeEnum::View)
+
+    update = JfCli.parse_group_command("update-group", ["0x1234", "Kitchen group updated", "null",
+                                                        "0x4567", "2", "manage", "0xA101", "1"]).not_nil!
+    update.command_id.should eq(Jfd::CMD_UPDATE_GROUP)
+    updated = Jfd::UpdateGroupRequest.from_slice(update.fields)
+    updated.group_id.should eq(0x1234_u16)
+    updated.friendly_name.should eq("Kitchen group updated")
+    updated.group_key_set_id.should be_nil
+    updated.group_cat.should eq(0x4567_u16)
+    updated.group_cat_version.should eq(2_u16)
+    updated.group_permission.should eq(Jfd::DatastoreAccessControlEntryPrivilegeEnum::Manage)
+
+    remove = JfCli.parse_group_command("remove-group", ["0x1234", "0xA101", "1"]).not_nil!
+    remove.command_id.should eq(Jfd::CMD_REMOVE_GROUP)
+    Jfd::RemoveGroupRequest.from_slice(remove.fields).group_id.should eq(0x1234_u16)
+  end
+
+  it "rejects invalid group command arguments before opening CASE" do
+    JfCli.parse_group_command("add-group", ["0x1234"]).should be_nil
+    expect_raises(ArgumentError, /invalid group-id/) do
+      JfCli.parse_group_command("remove-group", ["0x10000", "0xA101", "1"])
+    end
+    expect_raises(ArgumentError, /requires a permission/) do
+      JfCli.parse_group_command("add-group", ["0x1234", "Kitchen", "null", "null", "null",
+                                              "null", "0xA101", "1"])
+    end
+    expect_raises(ArgumentError, /requires a friendly name/) do
+      JfCli.parse_group_command("add-group", ["0x1234", "null", "null", "null", "null",
+                                              "view", "0xA101", "1"])
+    end
+  end
+
   it "extracts and prints the named JFA AdministratorFabricIndex" do
     report = joint_fabric_attribute_report(1_u16, Jfa::CLUSTER_ID,
       Jfa::ATTR_ADMINISTRATOR_FABRIC_INDEX, TLV::Any.new(2_u8, nil))

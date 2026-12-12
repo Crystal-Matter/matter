@@ -415,9 +415,11 @@ module SdkJfaInverseDriver
       if initial_groups.any?(&.group_id.==(TEST_GROUP_ID.to_u64))
         raise Matter::ProtocolError.new("SDK Datastore test GroupID already exists")
       end
-      invoke_datastore(im, session, peer, SdkDatastore::CMD_ADD_GROUP,
-        SdkDatastore::AddGroupRequest.new(TEST_GROUP_ID, "Crystal SDK group", nil, nil, nil,
-          SdkDatastore::DatastoreAccessControlEntryPrivilegeEnum::View).to_slice)
+      unless ChipTool::Commands::JointFabric.run_group_command(chip_context, "add-group",
+               [TEST_GROUP_ID.to_s, "Crystal SDK group", "null", "null", "null", "view",
+                SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s], IO::Memory.new) == 0
+        raise Matter::ProtocolError.new("Crystal chip-tool could not add an SDK JFA group")
+      end
       added = group_list(im, session, peer).find(&.group_id.==(TEST_GROUP_ID.to_u64)) ||
               raise Matter::ProtocolError.new("SDK Datastore AddGroup did not update GroupList")
       unless added.friendly_name == "Crystal SDK group" &&
@@ -436,8 +438,11 @@ module SdkJfaInverseDriver
       unless cli_group_list.to_s.includes?(expected_group)
         raise Matter::ProtocolError.new("Crystal chip-tool decoded different SDK JFA GroupList fields")
       end
-      invoke_datastore(im, session, peer, SdkDatastore::CMD_UPDATE_GROUP,
-        SdkDatastore::UpdateGroupRequest.new(TEST_GROUP_ID, "Crystal SDK group updated", nil, nil, nil, nil).to_slice)
+      unless ChipTool::Commands::JointFabric.run_group_command(chip_context, "update-group",
+               [TEST_GROUP_ID.to_s, "Crystal SDK group updated", "null", "null", "null", "null",
+                SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s], IO::Memory.new) == 0
+        raise Matter::ProtocolError.new("Crystal chip-tool could not update an SDK JFA group")
+      end
       updated = group_list(im, session, peer).find(&.group_id.==(TEST_GROUP_ID.to_u64)) ||
                 raise Matter::ProtocolError.new("SDK Datastore UpdateGroup removed the group")
       unless updated.friendly_name == "Crystal SDK group updated" &&
@@ -454,8 +459,10 @@ module SdkJfaInverseDriver
       unless cli_group_list.to_s.includes?(expected_group)
         raise Matter::ProtocolError.new("Crystal chip-tool decoded different updated SDK JFA GroupList fields")
       end
-      invoke_datastore(im, session, peer, SdkDatastore::CMD_REMOVE_GROUP,
-        SdkDatastore::RemoveGroupRequest.new(TEST_GROUP_ID).to_slice)
+      unless ChipTool::Commands::JointFabric.run_group_command(chip_context, "remove-group",
+               [TEST_GROUP_ID.to_s, SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s], IO::Memory.new) == 0
+        raise Matter::ProtocolError.new("Crystal chip-tool could not remove an SDK JFA group")
+      end
       final_groups = group_list(im, session, peer)
       if final_groups.any?(&.group_id.==(TEST_GROUP_ID.to_u64)) ||
          final_groups.map(&.group_id).sort! != initial_groups.map(&.group_id).sort!
