@@ -51,4 +51,19 @@ describe ChipTool::Commands::JointFabric do
         Jfd::CLUSTER_ID, Jfd::ATTR_ANCHOR_NODE_ID)
     end
   end
+
+  it "decodes and prints typed Datastore administrator and node lists" do
+    admin = Jfd::DatastoreAdministratorInformationEntryStruct.new(
+      0xA202_u64, "SDK Anchor", 0xFFF1_u16, Bytes[1_u8, 2_u8])
+    admin_value = TLV::Any.from_slice([admin].to_tlv)
+    ChipTool::Commands::JointFabric.format_admin_list(admin_value).should eq(
+      "AdminList: 1 entries\n  NodeID: 0xa202, FriendlyName: SDK Anchor, VendorID: 65521, ICAC bytes: 2")
+
+    status = Jfd::DatastoreStatusEntryStruct.new(Jfd::DatastoreStateEnum::Pending,
+      456_u32, Jfd::NO_FAILURE_CODE)
+    node = Jfd::DatastoreNodeInformationEntryStruct.new(0xA203_u64, "SDK pending node", status)
+    node_value = TLV::Any.from_slice([node].to_tlv)
+    ChipTool::Commands::JointFabric.format_node_list(node_value).should eq(
+      "NodeList: 1 entries\n  NodeID: 0xa203, FriendlyName: SDK pending node, State: Pending, FailureCode: 0")
+  end
 end

@@ -79,6 +79,8 @@ Datastore access can also inspect the Anchor node and Datastore status:
 ./bin/chip-tool-crystal jointfabricadministrator read administrator-fabric-index 0xA101 1
 ./bin/chip-tool-crystal jointfabricdatastore read anchor-node-id 0xA101 1
 ./bin/chip-tool-crystal jointfabricdatastore read status 0xA101 1
+./bin/chip-tool-crystal jointfabricdatastore read admin-list 0xA101 1
+./bin/chip-tool-crystal jointfabricdatastore read node-list 0xA101 1
 ```
 
 These commands use the selected controller fabric and its CASE credentials.
