@@ -1440,6 +1440,81 @@ describe "three provisioned Joint Fabric Administrators" do
       sdk_fail_safe_max.should be > 0_u16
       sdk_recovery_interval = (sdk_fail_safe_max.to_i64 +
                                Matter::Controller::Commissioning::Commissioner::FAIL_SAFE_RECOVERY_GRACE_SECONDS).seconds
+      # Lose B after it saves the SDK device's cumulative fail-safe deadline,
+      # before AddNOC. A restart must retain the bound and cannot infer that
+      # A's fabric was installed without authenticated device evidence.
+      sdk_interrupted_failsafe = jfa_command("matter_joint_fabric_joiner",
+        MatterJointFabricAdministrator::Device::CommandRequest.new("migrate-device", SDK_MIGRATION_OLD_NODE_ID,
+          fabric_id: anchor_bootstrap.fabric.fabric_id,
+          root_public_key: anchor_bootstrap.fabric.root_public_key,
+          anchor_node_id: SDK_MIGRATION_ANCHOR_NODE_ID,
+          peer_address: sdk_address, peer_port: E2E::DEVICE_PORT,
+          interrupt_after_migration_failsafe_recorded: true))
+      sdk_interrupted_failsafe.status.should eq("error")
+      sdk_interrupted_failsafe.error.to_s.should contain("Injected interruption after migration fail-safe bound was saved")
+      joiner.restart!
+      sdk_restart_marker = File.join(E2E::LOG_DIR,
+        "official-jf-migration-target-#{ENV.fetch("MATTER_E2E_RUN_ID", "manual")}.restart")
+      sdk_log_path = File.join(E2E::LOG_DIR,
+        "official-jf-migration-target-#{ENV.fetch("MATTER_E2E_RUN_ID", "manual")}.log")
+      sdk_restart_count = File.read(sdk_log_path).scan(/=== sdk restart ===/).size
+      File.write(sdk_restart_marker, "")
+      sdk_restart_deadline = Time.instant + E2E::RESTART_TIMEOUT
+      until File.read(sdk_log_path).scan(/=== sdk restart ===/).size > sdk_restart_count
+        raise Matter::TimeoutError.new("SDK device did not restart after fail-safe journaling") if Time.instant >= sdk_restart_deadline
+        sleep E2E::LOG_POLL
+      end
+      sleep E2E::RESTART_SETTLE
+      joiner_session = Matter::Controller::Pairing::CasePairing.new.pair(joiner_client,
+        joiner_peer, joiner_bootstrap.fabric,
+        peer_node_id: 0xB102_u64, timeout: E2E::COMMAND_TIMEOUT)
+      sdk_b_session = Matter::Controller::Pairing::CasePairing.new.pair(joiner_client,
+        sdk_peer, joiner_bootstrap.fabric,
+        peer_node_id: SDK_MIGRATION_OLD_NODE_ID, timeout: E2E::COMMAND_TIMEOUT)
+      sdk_failsafe_stage = jfa_command("matter_joint_fabric_joiner",
+        MatterJointFabricAdministrator::Device::CommandRequest.new("inspect-device-migration-stage", SDK_MIGRATION_OLD_NODE_ID,
+          fabric_id: anchor_bootstrap.fabric.fabric_id,
+          root_public_key: anchor_bootstrap.fabric.root_public_key,
+          anchor_node_id: SDK_MIGRATION_ANCHOR_NODE_ID))
+      sdk_failsafe_stage.inspected_migration_stage.should eq(
+        Matter::Controller::JointFabricDeviceMigration::Stage::CommissioningAnchor.value)
+      jfa_node_list(anchor_im, anchor_session, anchor_peer,
+        MatterJointFabricAdministrator::Device::ANCHOR_JFA_ENDPOINT_ID)
+        .any?(&.node_id.==(SDK_MIGRATION_ANCHOR_NODE_ID)).should be_false
+      jfa_node_list(joiner_im, joiner_session, joiner_peer,
+        MatterJointFabricAdministrator::Device::BOOTSTRAP_JFA_ENDPOINT_ID).any? do |entry|
+        entry.node_id == SDK_MIGRATION_OLD_NODE_ID && entry.commissioning_status_entry.state.committed?
+      end.should be_true
+      sdk_failsafe_report = joiner_im.read_attribute(session: sdk_b_session, peer: sdk_peer,
+        endpoint_id: Matter::Node::ROOT_ENDPOINT_ID,
+        cluster_id: Matter::Cluster::OperationalCredentials::CLUSTER_ID,
+        attribute_id: Matter::Cluster::OperationalCredentials::ATTR_FABRICS,
+        fabric_filtered: false)
+      sdk_failsafe_data = sdk_failsafe_report.attribute_reports.as(Array(Matter::InteractionModel::AttributeReportIB))
+        .first.attribute_data.as(Matter::InteractionModel::AttributeDataIB).data.as(TLV::Any)
+      sdk_failsafe_fabrics = Array(Matter::Cluster::OperationalCredentials::Tlv::FabricDescriptor)
+        .from_tlv(sdk_failsafe_data.to_slice)
+      sdk_failsafe_fabrics.size.should eq(1)
+      sdk_failsafe_fabrics.first.fabric_id.should eq(joiner_bootstrap.fabric.fabric_id)
+      sdk_failsafe_fabrics.first.root_public_key.should eq(joiner_bootstrap.fabric.root_public_key)
+      sdk_failsafe_fabrics.first.node_id.should eq(SDK_MIGRATION_OLD_NODE_ID)
+      sdk_failsafe_recovery_started = Time.instant
+      sdk_failsafe_no_effect = jfa_command("matter_joint_fabric_joiner",
+        MatterJointFabricAdministrator::Device::CommandRequest.new("reconcile-device-migration-no-effect", SDK_MIGRATION_OLD_NODE_ID,
+          fabric_id: anchor_bootstrap.fabric.fabric_id,
+          root_public_key: anchor_bootstrap.fabric.root_public_key,
+          nonce: Random::Secure.hex(8), anchor_node_id: SDK_MIGRATION_ANCHOR_NODE_ID,
+          peer_address: sdk_address, peer_port: E2E::DEVICE_PORT),
+        timeout: sdk_recovery_interval + E2E::COMMAND_TIMEOUT)
+      sdk_failsafe_no_effect.status.should eq("ok"), sdk_failsafe_no_effect.error.to_s
+      (Time.instant - sdk_failsafe_recovery_started).should be >= sdk_recovery_interval
+      sdk_failsafe_ready = jfa_command("matter_joint_fabric_joiner",
+        MatterJointFabricAdministrator::Device::CommandRequest.new("inspect-device-migration-stage", SDK_MIGRATION_OLD_NODE_ID,
+          fabric_id: anchor_bootstrap.fabric.fabric_id,
+          root_public_key: anchor_bootstrap.fabric.root_public_key,
+          anchor_node_id: SDK_MIGRATION_ANCHOR_NODE_ID))
+      sdk_failsafe_ready.inspected_migration_stage.should eq(
+        Matter::Controller::JointFabricDeviceMigration::Stage::Ready.value)
       sdk_interrupted_add_noc = jfa_command("matter_joint_fabric_joiner",
         MatterJointFabricAdministrator::Device::CommandRequest.new("migrate-device", SDK_MIGRATION_OLD_NODE_ID,
           fabric_id: anchor_bootstrap.fabric.fabric_id,

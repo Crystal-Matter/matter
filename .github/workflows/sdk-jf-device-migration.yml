@@ -61,7 +61,7 @@ jobs:
             objdir-jf/linux-x64-all-clusters-ipv6only-no-ble-no-wifi-clang/chip-all-clusters-app \
             ../sdk16-migration/chip-all-clusters-app
       - name: Migrate SDK device from Crystal B to shared Anchor fabric
-        timeout-minutes: 115
+        timeout-minutes: 145
         env:
           COMPOSE_FILE: docker-compose.yml:e2e/sdk16-migration.compose.yml
           MATTER_E2E_SDK16_MIGRATION: '1'
