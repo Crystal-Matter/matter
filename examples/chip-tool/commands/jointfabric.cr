@@ -14,7 +14,7 @@ module ChipTool
         Registry.register("jointfabricadministrator", "read", "Read AdministratorFabricIndex") do |ctx, args|
           read_administrator(ctx, args)
         end
-        Registry.register("jointfabricdatastore", "read", "Read AnchorNodeID, Status, AdminList, NodeList, GroupList, GroupKeySetList, NodeKeySetList, or EndpointGroupIDList") do |ctx, args|
+        Registry.register("jointfabricdatastore", "read", "Read AnchorNodeID, Status, AdminList, NodeList, GroupList, GroupKeySetList, NodeKeySetList, EndpointGroupIDList, or EndpointBindingList") do |ctx, args|
           read_datastore(ctx, args)
         end
       end
@@ -35,7 +35,7 @@ module ChipTool
       end
 
       def read_datastore(ctx : Context, args : Array(String), output : IO = STDOUT) : Int32
-        parsed = parse_args(args, "jointfabricdatastore read <anchor-node-id|status|admin-list|node-list|group-list|group-key-set-list|node-key-set-list|endpoint-group-id-list>")
+        parsed = parse_args(args, "jointfabricdatastore read <anchor-node-id|status|admin-list|node-list|group-list|group-key-set-list|node-key-set-list|endpoint-group-id-list|endpoint-binding-list>")
         return 2 unless parsed
         attribute, node_id, endpoint_id = parsed
         attribute_id = case attribute
@@ -47,8 +47,9 @@ module ChipTool
                        when "group-key-set-list"     then Datastore::ATTR_GROUP_KEY_SET_LIST
                        when "node-key-set-list"      then Datastore::ATTR_NODE_KEY_SET_LIST
                        when "endpoint-group-id-list" then Datastore::ATTR_ENDPOINT_GROUP_ID_LIST
+                       when "endpoint-binding-list"  then Datastore::ATTR_ENDPOINT_BINDING_LIST
                        else
-                         STDERR.puts "Unsupported attribute: #{attribute} (supported: anchor-node-id, status, admin-list, node-list, group-list, group-key-set-list, node-key-set-list, endpoint-group-id-list)"
+                         STDERR.puts "Unsupported attribute: #{attribute} (supported: anchor-node-id, status, admin-list, node-list, group-list, group-key-set-list, node-key-set-list, endpoint-group-id-list, endpoint-binding-list)"
                          return 2
                        end
 
@@ -61,6 +62,7 @@ module ChipTool
         when "group-key-set-list"     then format_group_key_set_list(value)
         when "node-key-set-list"      then format_node_key_set_list(value)
         when "endpoint-group-id-list" then format_endpoint_group_id_list(value)
+        when "endpoint-binding-list"  then format_endpoint_binding_list(value)
         else                               format_anchor_node_id(value)
         end
         0
@@ -162,6 +164,27 @@ module ChipTool
             io << '\n' << "  NodeID: 0x" << entry.node_id.to_s(16)
             io << ", EndpointID: " << entry.endpoint_id
             io << ", GroupID: 0x" << entry.group_id.to_s(16)
+            io << ", State: " << status.state
+            io << ", Updated: " << status.update_timestamp
+            io << ", FailureCode: " << status.failure_code
+          end
+        end
+      end
+
+      def format_endpoint_binding_list(value : TLV::Any) : String
+        entries = Array(Datastore::DatastoreEndpointBindingEntryStruct).from_tlv(value.to_slice)
+        String.build do |io|
+          io << "EndpointBindingList: " << entries.size << " entries"
+          entries.each do |entry|
+            binding = entry.binding
+            status = entry.status_entry
+            io << '\n' << "  NodeID: 0x" << entry.node_id.to_s(16)
+            io << ", EndpointID: " << entry.endpoint_id
+            io << ", ListID: " << entry.list_id
+            io << ", TargetNode: " << (binding.node.try { |id| "0x#{id.to_s(16)}" } || "null")
+            io << ", TargetGroup: " << (binding.group.try { |id| "0x#{id.to_s(16)}" } || "null")
+            io << ", TargetEndpoint: " << (binding.endpoint.try(&.to_s) || "null")
+            io << ", TargetCluster: " << (binding.cluster.try { |id| "0x#{id.to_s(16)}" } || "null")
             io << ", State: " << status.state
             io << ", Updated: " << status.update_timestamp
             io << ", FailureCode: " << status.failure_code
