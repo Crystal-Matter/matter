@@ -109,6 +109,8 @@ Datastore access can also inspect the Anchor node and Datastore status:
 ./bin/chip-tool-crystal jointfabricdatastore remove-group-id-from-endpoint-for-node 0xB101 2 0x1234 0xA101 1
 ./bin/chip-tool-crystal jointfabricdatastore add-binding-to-endpoint-for-node 0xB101 2 0xB102 null 3 null 0xA101 1
 ./bin/chip-tool-crystal jointfabricdatastore remove-binding-from-endpoint-for-node 12 0xB101 2 0xA101 1
+./bin/chip-tool-crystal jointfabricdatastore add-acl-to-node 0xB101 view case 0xB102 '0x0006:2:null' 0xA101 1
+./bin/chip-tool-crystal jointfabricdatastore remove-acl-from-node 12 0xB101 0xA101 1
 ```
 
 These commands use the selected controller fabric and its CASE credentials.
@@ -166,4 +168,13 @@ binding has no binding endpoint. `remove-binding-from-endpoint-for-node`
 takes the list ID shown by `endpoint-binding-list`, target node and endpoint
 IDs, then the Datastore node and endpoint IDs. The Administrator propagates
 the Binding change to the target device.
+`add-acl-to-node` takes target node ID, privilege (`view`, `operate`,
+`manage`, or `administer`), auth mode (`pase`, `case`, or `group`), subjects,
+targets, then Datastore node and endpoint IDs. Subjects are comma-separated
+node/CAT IDs. Use `null` for an absent list or `[]` for an empty list. Targets
+are semicolon-separated `cluster:endpoint:device-type` triples; use `null`
+within a triple for an unset field and quote targets in the shell. A target
+must specify at least one field. `remove-acl-from-node` takes the list ID
+shown by `node-acl-list`, target node ID, then Datastore node and endpoint IDs.
+The Administrator propagates the ACL change to the reachable target device.
 
