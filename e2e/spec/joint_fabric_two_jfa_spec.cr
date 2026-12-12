@@ -499,8 +499,8 @@ describe "three provisioned Joint Fabric Administrators" do
     end
 
     # Exercise the Crystal chip-tool's Joint Fabric read path over a real CASE
-    # session, using the Anchor controller's persisted fabric and counter lease.
-    chip_context = ChipTool::Context.new(E2E::LOG_DIR, E2E::COMMAND_TIMEOUT, anchor_store)
+    # session, sharing the Anchor controller's active Client and counter lease.
+    chip_context = ChipTool::Context.new(E2E::LOG_DIR, E2E::COMMAND_TIMEOUT, anchor_store, anchor_client)
     ChipTool::Commands::JointFabric.read_administrator(chip_context,
       ["administrator-fabric-index", "0xA102", "1"]).should eq(0)
     ChipTool::Commands::JointFabric.read_datastore(chip_context,

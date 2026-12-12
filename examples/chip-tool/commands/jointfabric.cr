@@ -90,7 +90,8 @@ module ChipTool
         fabric = state.fabric || raise Matter::CommissioningError.new("No controller fabric found; run `pairing code ...` first")
         peer = Matter::Controller::OperationalPeerResolver.new.resolve(state, fabric, node_id, ctx.timeout)
 
-        controller = Matter::Controller::Client.new(
+        borrowed_controller = ctx.client
+        controller = borrowed_controller || Matter::Controller::Client.new(
           counter_lease: store.counter_lease(state.commissioner_node_id))
         begin
           session = ctx.case_pairing.pair(controller, peer, fabric, peer_node_id: node_id, timeout: ctx.timeout)
@@ -104,7 +105,7 @@ module ChipTool
             cluster_id: cluster_id, attribute_id: attribute_id)
           extract_attribute(report, endpoint_id, cluster_id, attribute_id)
         ensure
-          controller.close
+          controller.close unless borrowed_controller
         end
       end
 
