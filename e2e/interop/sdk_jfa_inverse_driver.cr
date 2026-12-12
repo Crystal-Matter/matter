@@ -940,8 +940,11 @@ module SdkJfaInverseDriver
         SdkDatastore::DatastoreAccessControlEntryPrivilegeEnum::View,
         SdkDatastore::DatastoreAccessControlEntryAuthModeEnum::CASE,
         [TEST_ACL_SUBJECT_ID], [] of SdkDatastore::DatastoreAccessControlTargetStruct)
-      invoke_datastore(im, session, peer, SdkDatastore::CMD_ADD_ACL_TO_NODE,
-        SdkDatastore::AddACLToNodeRequest.new(TEST_LIVE_NODE_ID, test_acl).to_slice)
+      unless ChipTool::Commands::JointFabric.run_acl_command(chip_context, "add-acl-to-node",
+               [TEST_LIVE_NODE_ID.to_s, "view", "case", TEST_ACL_SUBJECT_ID.to_s, "[]",
+                SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s], IO::Memory.new) == 0
+        raise Matter::ProtocolError.new("Crystal chip-tool could not add the live SDK JFA node ACL")
+      end
       acl_deadline = Time.instant + 90.seconds
       committed_acl = nil.as(SdkDatastore::DatastoreACLEntryStruct?)
       loop do
@@ -991,8 +994,11 @@ module SdkJfaInverseDriver
       unless switch_acl(im, switch_session, switch_peer) == initial_switch_acl
         raise Matter::ProtocolError.new("Switch ACL baseline changed after direct CASE cleanup")
       end
-      invoke_datastore(im, session, peer, SdkDatastore::CMD_REMOVE_ACL_FROM_NODE,
-        SdkDatastore::RemoveACLFromNodeRequest.new(acl_entry.list_id, TEST_LIVE_NODE_ID).to_slice)
+      unless ChipTool::Commands::JointFabric.run_acl_command(chip_context, "remove-acl-from-node",
+               [acl_entry.list_id.to_s, TEST_LIVE_NODE_ID.to_s, SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s],
+               IO::Memory.new) == 0
+        raise Matter::ProtocolError.new("Crystal chip-tool could not remove the live SDK JFA node ACL")
+      end
       acl_removal_deadline = Time.instant + 90.seconds
       loop do
         remaining_acl = node_acl_list(im, session, peer).any? do |entry|
