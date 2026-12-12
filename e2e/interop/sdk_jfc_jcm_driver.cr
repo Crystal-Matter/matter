@@ -150,31 +150,13 @@ module SdkJfcJcmDriver
     end
   end
 
-  private def completed_exchange_certificate(path : String) : Bytes
-    backend = Matter::Storage::YamlFile.new(path)
-    backend.open
-    begin
-      document = backend.read(MatterJointFabricAdministrator::Device::JCM_RPC_COLLECTION,
-        MatterJointFabricAdministrator::Device::JCM_RPC_RESULT) ||
-                 raise Matter::CommissioningError.new("Anchor exchange result is unavailable")
-      result = MatterJointFabricAdministrator::Device::AnchorExchangeResult.from_document(document)
-      unless result.status == "ok" && result.certificate
-        raise Matter::CommissioningError.new("Anchor exchange has no cross-ICAC")
-      end
-      result.certificate.as(Bytes)
-    ensure
-      backend.close if backend.open?
-    end
-  end
-
-  private def completed_handoff_lookup(exchange_path : String,
-                                       client : Matter::Controller::Client,
+  private def completed_handoff_lookup(client : Matter::Controller::Client,
                                        fabric : Matter::Controller::FabricInfo,
                                        b_peer : Socket::IPAddress) : Matter::Controller::JointCommissioning::Workflow::HandoffResultLookup
     ->(nonce : String) {
-      certificate = completed_exchange_certificate(exchange_path)
-      # The lost command response alone is insufficient. Prove B has the
-      # joined A fabric over fresh CASE before promoting A's pending handoff.
+      # Recover from B's committed credentials over fresh A-fabric CASE. The
+      # Anchor command did not return a result, so its separate RPC mailbox
+      # has no certificate to replay.
       session = Matter::Controller::Pairing::CasePairing.new.pair(client, b_peer, fabric,
         peer_node_id: B_JOINED_ID, timeout: OPERATION_TIMEOUT)
       im = Matter::Controller::ImClient.new(client, OPERATION_TIMEOUT)
@@ -190,9 +172,8 @@ module SdkJfcJcmDriver
       data = report.attribute_reports.as(Array(Matter::InteractionModel::AttributeReportIB))
         .first.attribute_data.as(Matter::InteractionModel::AttributeDataIB).data.as(TLV::Any)
       nocs = Array(Matter::Cluster::OperationalCredentials::Tlv::NOC).from_tlv(data.to_slice)
-      unless nocs.find(&.fabric_index.==(index)).try(&.icac) == certificate
-        raise Matter::AuthenticationError.new("B's CASE-visible cross-ICAC differs from the Anchor exchange")
-      end
+      certificate = nocs.find(&.fabric_index.==(index)).try(&.icac) ||
+                    raise Matter::AuthenticationError.new("B's joined cross-ICAC is unavailable over CASE")
       Matter::Controller::JointCommissioning::Workflow::HandoffResult.new(nonce, certificate)
         .as(Matter::Controller::JointCommissioning::Workflow::HandoffResult?)
     }
@@ -257,7 +238,7 @@ module SdkJfcJcmDriver
       consent = ENV["MATTER_JCM_TEST_CONSENT"]? != "deny"
       resuming = ENV["MATTER_JCM_TEST_RESUME_AFTER_COMPLETE"]? == "1"
       handoff_lookup = if resuming
-                         completed_handoff_lookup(exchange_path, client, fabric, b_peer)
+                         completed_handoff_lookup(client, fabric, b_peer)
                        end
       workflow = Matter::Controller::JointCommissioning::Workflow.new(
         state_store, fabric.fabric_id, fabric.root_public_key, fabric.controller_node_id,
