@@ -1,3 +1,4 @@
+require "digest/sha256"
 require "../../src/matter/node"
 require "./console"
 require "../../src/matter/commissioning/joint_fabric_administrator_service"
@@ -126,6 +127,7 @@ module MatterJointFabricAdministrator
     APP_REMOVAL_PREFIX                    = "joint-fabric-administrator-removal-"
     APP_PARTICIPANT_RECOVERY_FENCE        = "joint-fabric-participant-recovery-fence"
     APP_PARTICIPANT_RECOVERY_RELEASE      = "joint-fabric-participant-recovery-release"
+    APP_JCM_FINALIZATION_PREFIX           = "joint-fabric-jcm-finalization-"
     JCM_RPC_COLLECTION                    = "jcm_anchor_exchange"
     JCM_RPC_REQUEST                       = "request"
     JCM_RPC_RESULT                        = "result"
@@ -167,6 +169,43 @@ module MatterJointFabricAdministrator
           outgoing_node_id == other.outgoing_node_id && participant_node_id == other.participant_node_id &&
           fabric_id == other.fabric_id && root_public_key == other.root_public_key &&
           credential == other.credential
+      end
+    end
+
+    # The Anchor's private host channel may replay this only after the target
+    # acknowledged CommissioningComplete and the acknowledgement was saved.
+    # A cross-ICAC saved before that point is never completion evidence.
+    struct JcmFinalizationResult
+      include Matter::Storage::Record
+
+      getter nonce : String
+      getter fabric_id : UInt64
+      getter root_public_key : Bytes
+      getter node_id : UInt64
+      getter trusted_icac_public_key_b : Bytes
+      getter peer_admin_jfa_endpoint_id : UInt16
+      getter certificate : Bytes
+      getter? acknowledged : Bool
+
+      def initialize(@nonce : String, @fabric_id : UInt64, @root_public_key : Bytes,
+                     @node_id : UInt64, @trusted_icac_public_key_b : Bytes,
+                     @peer_admin_jfa_endpoint_id : UInt16, @certificate : Bytes,
+                     @acknowledged : Bool = false)
+      end
+
+      def matches?(nonce : String, fabric_id : UInt64, root_public_key : Bytes,
+                   node_id : UInt64, trusted_icac_public_key_b : Bytes,
+                   peer_admin_jfa_endpoint_id : UInt16) : Bool
+        @nonce == nonce && @fabric_id == fabric_id &&
+          @root_public_key == root_public_key && @node_id == node_id &&
+          @trusted_icac_public_key_b == trusted_icac_public_key_b &&
+          @peer_admin_jfa_endpoint_id == peer_admin_jfa_endpoint_id
+      end
+
+      def acknowledged : JcmFinalizationResult
+        JcmFinalizationResult.new(@nonce, @fabric_id, @root_public_key,
+          @node_id, @trusted_icac_public_key_b, @peer_admin_jfa_endpoint_id,
+          @certificate, true)
       end
     end
 
@@ -324,6 +363,8 @@ module MatterJointFabricAdministrator
       getter fail_safe_max_seconds : UInt16? = nil
       getter test_friendly_name : String? = nil
       getter? jcm : Bool
+      getter? interrupt_after_jcm_add_icac : Bool = false
+      getter? interrupt_after_jcm_commissioning_complete : Bool = false
       getter trusted_icac_public_key_b : Bytes?
       getter peer_admin_jfa_endpoint_id : UInt16?
       getter anchor_node_id : UInt64?
@@ -386,7 +427,9 @@ module MatterJointFabricAdministrator
                      @fail_safe_max_seconds : UInt16? = nil,
                      @test_friendly_name : String? = nil,
                      @old_fabric_id : UInt64? = nil,
-                     @old_root_public_key : Bytes? = nil)
+                     @old_root_public_key : Bytes? = nil,
+                     @interrupt_after_jcm_add_icac : Bool = false,
+                     @interrupt_after_jcm_commissioning_complete : Bool = false)
       end
     end
 
@@ -4116,6 +4159,8 @@ module MatterJointFabricAdministrator
           when "finalize-commissioning"
             certificate = finalize_commissioning(request)
             CommandResult.new("ok", nonce: request.nonce, certificate: certificate)
+          when "inspect-finalization-result"
+            inspect_finalization_result(request)
           when "migrate-device", "reconcile-device-migration",
                "reconcile-device-migration-no-effect", "rollback-device-migration",
                "resume-rollback-device-migration", "resume-anchor-registration"
@@ -4392,6 +4437,40 @@ module MatterJointFabricAdministrator
       false
     end
 
+    private def finalization_result_document(nonce : String) : String
+      "#{APP_JCM_FINALIZATION_PREFIX}#{Digest::SHA256.hexdigest(nonce)}"
+    end
+
+    private def stored_finalization_result(nonce : String) : JcmFinalizationResult?
+      document = persistence.app_document(finalization_result_document(nonce))
+      document ? JcmFinalizationResult.from_document(document) : nil
+    end
+
+    private def save_finalization_result(result : JcmFinalizationResult) : Nil
+      persistence.write_app_document(finalization_result_document(result.nonce), result.to_document)
+      persistence.flush
+    end
+
+    private def inspect_finalization_result(request : CommandRequest) : CommandResult
+      nonce = request.nonce || raise Matter::ConfigurationError.new("Finalization nonce is required")
+      fabric_id = request.fabric_id || raise Matter::ConfigurationError.new("Finalization fabric is required")
+      root_public_key = request.root_public_key ||
+                        raise Matter::ConfigurationError.new("Finalization root is required")
+      trusted_key, endpoint = joint_handoff_parameters(request)
+      own_fabric = @propagation_fabric
+      unless @anchor_role && own_fabric && own_fabric.fabric_id == fabric_id &&
+             own_fabric.root_public_key == root_public_key
+        raise Matter::AuthenticationError.new("Finalization result requires the active Anchor fabric")
+      end
+      result = stored_finalization_result(nonce)
+      unless result && result.acknowledged? &&
+             result.matches?(nonce, fabric_id, root_public_key, request.node_id,
+               trusted_key, endpoint)
+        raise Matter::AuthenticationError.new("No acknowledged finalization result matches the request")
+      end
+      CommandResult.new("ok", nonce: nonce, certificate: result.certificate)
+    end
+
     private def finalize_commissioning(request : CommandRequest) : Bytes?
       raise Matter::ConfigurationError.new("Finalization requires a target Node ID") if request.node_id == Matter::DataType::NodeId::UNSPECIFIED
       nonce = request.nonce
@@ -4412,6 +4491,15 @@ module MatterJointFabricAdministrator
       if jcm_parameters && identity.root_private_key.nil?
         raise Matter::ConfigurationError.new("JCM Anchor signing requires a local root issuer")
       end
+      previous_result = jcm_parameters ? stored_finalization_result(nonce) : nil
+      if previous_result
+        trusted_key, endpoint = jcm_parameters.as({Bytes, UInt16})
+        unless previous_result.matches?(nonce, own_fabric.fabric_id,
+                 own_fabric.root_public_key, request.node_id, trusted_key, endpoint)
+          raise Matter::AuthenticationError.new("Finalization nonce belongs to a different request")
+        end
+        return previous_result.certificate if previous_result.acknowledged?
+      end
 
       scanner = Matter::Controller::Scanner.new
       client = leased_case_client(own_fabric.node_id)
@@ -4431,6 +4519,16 @@ module MatterJointFabricAdministrator
           cross_signed_icac = execute_anchor_exchange(exchange_request)
           Matter::Controller::JointCommissioning.validate_cross_signed_icac(
             cross_signed_icac, identity, public_key, icac_id)
+          result = JcmFinalizationResult.new(nonce, own_fabric.fabric_id,
+            own_fabric.root_public_key, request.node_id, public_key, endpoint,
+            cross_signed_icac)
+          if previous_result && previous_result.certificate != cross_signed_icac
+            raise Matter::AuthenticationError.new("Finalization certificate changed for the same nonce")
+          end
+          save_finalization_result(result)
+          if request.interrupt_after_jcm_add_icac?
+            raise Matter::TransportError.new("Injected interruption after JCM AddICAC")
+          end
         end
         session = Matter::Controller::Pairing::CasePairing.new.pair(client, peer,
           identity, peer_node_id: request.node_id)
@@ -4440,6 +4538,14 @@ module MatterJointFabricAdministrator
           command_id: Matter::Cluster::GeneralCommissioning::CMD_COMMISSIONING_COMPLETE,
           fields: Bytes.empty)
         assert_standard_commissioning_complete!(response)
+        if jcm_parameters
+          result = stored_finalization_result(nonce) ||
+                   raise Matter::StorageError.new("JCM finalization certificate was not saved")
+          save_finalization_result(result.acknowledged)
+        end
+        if request.interrupt_after_jcm_commissioning_complete?
+          raise Matter::TransportError.new("Injected lost JCM result after CommissioningComplete")
+        end
       ensure
         client.close
         scanner.close

@@ -10,6 +10,7 @@ module Matter
       DASH_PROFILE     = "urn:mpeg:dash:profile:isoff-live:2011"
       TIMESCALE_MS     =   1000_u32
       OPUS_SAMPLE_RATE = 48_000_u32
+      UNIX_EPOCH_START = "1970-01-01T00:00:00Z"
 
       class AudioTrack
         getter track_name : String
@@ -75,9 +76,10 @@ module Matter
         total_ms = @segment_durations_ms.reduce(0_u64) { |sum, segment_duration| sum + segment_duration.to_u64 }
         duration = "PT#{total_ms // TIMESCALE_MS.to_u64}.#{(total_ms % TIMESCALE_MS.to_u64).to_s.rjust(3, '0')}S"
         timeline = @segment_durations_ms.map { |milliseconds| %(<S d="#{milliseconds}"/>) }.join
+        availability_start = @naming == CmafIngestNaming::DashIfInterface1 ? %( availabilityStartTime="#{UNIX_EPOCH_START}") : ""
         lines = [
           %(<?xml version="1.0" encoding="utf-8"?>),
-          %(<MPD xmlns="#{DASH_NAMESPACE}" profiles="#{DASH_PROFILE}" type="static" mediaPresentationDuration="#{duration}" minBufferTime="PT1S">),
+          %(<MPD xmlns="#{DASH_NAMESPACE}" profiles="#{DASH_PROFILE}" type="static" mediaPresentationDuration="#{duration}" minBufferTime="PT1S"#{availability_start}>),
           %(  <Period start="PT0S">),
           %(    <AdaptationSet id="0" contentType="video" mimeType="video/mp4" segmentAlignment="true" startWithSAP="1">),
           %(      <Representation id="#{track}" codecs="#{@codecs}" bandwidth="#{@bandwidth}" width="#{@width}" height="#{@height}">),
