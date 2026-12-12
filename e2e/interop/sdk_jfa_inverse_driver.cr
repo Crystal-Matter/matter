@@ -619,9 +619,11 @@ module SdkJfaInverseDriver
         end
         sleep 1.second
       end
-      invoke_datastore(im, session, peer, SdkDatastore::CMD_UPDATE_ENDPOINT_FOR_NODE,
-        SdkDatastore::UpdateEndpointForNodeRequest.new(
-          SWITCH_ENDPOINT, TEST_LIVE_NODE_ID, "Crystal live endpoint").to_slice)
+      unless ChipTool::Commands::JointFabric.run_endpoint_command(chip_context, "update-endpoint-for-node",
+               [TEST_LIVE_NODE_ID.to_s, SWITCH_ENDPOINT.to_s, "Crystal live endpoint",
+                SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s], IO::Memory.new) == 0
+        raise Matter::ProtocolError.new("Crystal chip-tool could not rename the live SDK JFA endpoint")
+      end
       updated_endpoint = endpoint_list(im, session, peer).find do |entry|
         entry.node_id == TEST_LIVE_NODE_ID && entry.endpoint_id == SWITCH_ENDPOINT
       end || raise Matter::ProtocolError.new("SDK Datastore lost the live endpoint")
@@ -662,9 +664,12 @@ module SdkJfaInverseDriver
       invoke_datastore(im, session, peer, SdkDatastore::CMD_ADD_GROUP,
         SdkDatastore::AddGroupRequest.new(TEST_GROUP_ID, "Crystal live group", TEST_KEY_SET_ID, nil, nil,
           SdkDatastore::DatastoreAccessControlEntryPrivilegeEnum::View).to_slice)
-      invoke_datastore(im, session, peer, SdkDatastore::CMD_ADD_GROUP_ID_TO_ENDPOINT_FOR_NODE,
-        SdkDatastore::AddGroupIDToEndpointForNodeRequest.new(
-          TEST_LIVE_NODE_ID, SWITCH_ENDPOINT, TEST_GROUP_ID).to_slice)
+      unless ChipTool::Commands::JointFabric.run_endpoint_command(chip_context,
+               "add-group-id-to-endpoint-for-node",
+               [TEST_LIVE_NODE_ID.to_s, SWITCH_ENDPOINT.to_s, TEST_GROUP_ID.to_s,
+                SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s], IO::Memory.new) == 0
+        raise Matter::ProtocolError.new("Crystal chip-tool could not add live SDK JFA endpoint group membership")
+      end
       group_deadline = Time.instant + 90.seconds
       loop do
         membership = endpoint_group_list(im, session, peer).find do |entry|
@@ -708,9 +713,12 @@ module SdkJfaInverseDriver
         raise Matter::ProtocolError.new("Crystal chip-tool did not decode the committed SDK JFA endpoint group")
       end
 
-      invoke_datastore(im, session, peer, SdkDatastore::CMD_REMOVE_GROUP_ID_FROM_ENDPOINT_FOR_NODE,
-        SdkDatastore::RemoveGroupIDFromEndpointForNodeRequest.new(
-          TEST_LIVE_NODE_ID, SWITCH_ENDPOINT, TEST_GROUP_ID).to_slice)
+      unless ChipTool::Commands::JointFabric.run_endpoint_command(chip_context,
+               "remove-group-id-from-endpoint-for-node",
+               [TEST_LIVE_NODE_ID.to_s, SWITCH_ENDPOINT.to_s, TEST_GROUP_ID.to_s,
+                SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s], IO::Memory.new) == 0
+        raise Matter::ProtocolError.new("Crystal chip-tool could not remove live SDK JFA endpoint group membership")
+      end
       removal_deadline = Time.instant + 90.seconds
       loop do
         membership = endpoint_group_list(im, session, peer).any? do |entry|
