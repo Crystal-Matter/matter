@@ -69,3 +69,21 @@ Send commands:
 ./bin/chip-tool-crystal onoff toggle 0x1 1
 ```
 
+## Joint Fabric inspection
+
+After commissioning an Administrator, use its node ID and Joint Fabric
+endpoint ID to read the Administrator fabric index. An Anchor controller with
+Datastore access can also inspect the Anchor node and Datastore status:
+
+```bash
+./bin/chip-tool-crystal jointfabricadministrator read administrator-fabric-index 0xA101 1
+./bin/chip-tool-crystal jointfabricdatastore read anchor-node-id 0xA101 1
+./bin/chip-tool-crystal jointfabricdatastore read status 0xA101 1
+```
+
+These commands use the selected controller fabric and its CASE credentials.
+Use `--storage-directory` and, when the store has several fabrics, `--fabric-id`
+to select the same controller state used for commissioning. Datastore reads
+require the Joint Fabric access granted to the Anchor; an ordinary commissioner
+receives an access error.
+
