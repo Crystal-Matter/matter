@@ -21,16 +21,18 @@ HOST_SESSION_NUMBER  =   44_u64
 HOST_SEGMENT_NUMBER  = 1001_u32
 VIDEO_TIMESCALE      = Matter::Media::CmafH264Muxer::TIMESCALE
 HOST_SAMPLE_DURATION = VIDEO_TIMESCALE // 3_u32
-HOST_FRAME_COUNT     =           3
-AUDIO_PACKET_COUNT   =          50
-AUDIO_PACKET_TICKS   =     960_u32
-AUDIO_SEGMENT_MS     =      20_u16
-VIDEO_BUFFER_BYTES   =  16_000_u32
-VIDEO_MAX_BITRATE    = 256_000_u32
-VIDEO_AVG_BITRATE    = 128_000_u32
-AUDIO_BUFFER_BYTES   =   4_000_u32
-AUDIO_MAX_BITRATE    =  64_000_u32
-AUDIO_AVG_BITRATE    =  32_000_u32
+HOST_FRAME_COUNT     =                      3
+AUDIO_PACKET_COUNT   =                     50
+AUDIO_PACKET_TICKS   =                960_u32
+AUDIO_SEGMENT_MS     =                 20_u16
+VIDEO_BUFFER_BYTES   =             16_000_u32
+VIDEO_MAX_BITRATE    =            256_000_u32
+VIDEO_AVG_BITRATE    =            128_000_u32
+AUDIO_BUFFER_BYTES   =              4_000_u32
+AUDIO_MAX_BITRATE    =             64_000_u32
+AUDIO_AVG_BITRATE    =             32_000_u32
+HOST_NTP_BASE        = 0xE8F07E8080000000_u64
+NTP_FRACTION_SCALE   = 1_u64 << 32
 
 sample_dir = ARGV.first? || raise ArgumentError.new("H.264 sample directory missing")
 url = ENV.fetch("PUSH_AV_CMAF_PEER_URL")
@@ -55,7 +57,11 @@ video_bitrate = if interface1_naming
 muxer = Matter::Media::CmafH264Muxer.new(64_u16, 64_u16, sps, pps, bitrate: video_bitrate)
 initialization = muxer.initialization_segment
 samples = frames.map { |nal| Matter::Media::CmafH264Muxer::Sample.new(HOST_SAMPLE_DURATION, [nal]) }
+video_reference = if interface1_naming
+                    Matter::Media::CmafProducerReferenceTime.new(HOST_NTP_BASE, 0_u64)
+                  end
 segment = muxer.media_segment(HOST_SEGMENT_NUMBER, 0_u64, samples,
+  reference_time: video_reference,
   last_segment: interface1_naming)
 codec = "avc1.#{sps[1, 3].hexstring.upcase}"
 audio_bitrate = if interface1_naming
@@ -65,8 +71,13 @@ audio_muxer = Matter::Media::CmafOpusMuxer.new(opus_head, bitrate: audio_bitrate
 audio_initialization = audio_muxer.initialization_segment
 audio_segments = (0...AUDIO_PACKET_COUNT).map do |index|
   packet = audio_packets[index]
+  media_time = index.to_u64 * AUDIO_PACKET_TICKS.to_u64
+  reference = if interface1_naming
+                ntp_offset = media_time * NTP_FRACTION_SCALE // Matter::Media::CmafOpusMuxer::TIMESCALE.to_u64
+                Matter::Media::CmafProducerReferenceTime.new(HOST_NTP_BASE + ntp_offset, media_time)
+              end
   audio_muxer.media_segment(HOST_SEGMENT_NUMBER + index.to_u32,
-    index.to_u64 * AUDIO_PACKET_TICKS.to_u64, AUDIO_PACKET_TICKS, packet,
+    media_time, AUDIO_PACKET_TICKS, packet, reference_time: reference,
     last_segment: interface1_naming && index == AUDIO_PACKET_COUNT - 1)
 end
 audio_track = Matter::Media::CmafDashManifest::AudioTrack.new("microphone1", 32_000_u32,
