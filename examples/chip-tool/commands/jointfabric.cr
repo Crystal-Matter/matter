@@ -14,7 +14,7 @@ module ChipTool
         Registry.register("jointfabricadministrator", "read", "Read AdministratorFabricIndex") do |ctx, args|
           read_administrator(ctx, args)
         end
-        Registry.register("jointfabricdatastore", "read", "Read AnchorNodeID or Status") do |ctx, args|
+        Registry.register("jointfabricdatastore", "read", "Read AnchorNodeID, Status, AdminList, or NodeList") do |ctx, args|
           read_datastore(ctx, args)
         end
       end
@@ -34,20 +34,27 @@ module ChipTool
         0
       end
 
-      def read_datastore(ctx : Context, args : Array(String)) : Int32
-        parsed = parse_args(args, "jointfabricdatastore read <anchor-node-id|status>")
+      def read_datastore(ctx : Context, args : Array(String), output : IO = STDOUT) : Int32
+        parsed = parse_args(args, "jointfabricdatastore read <anchor-node-id|status|admin-list|node-list>")
         return 2 unless parsed
         attribute, node_id, endpoint_id = parsed
         attribute_id = case attribute
                        when "anchor-node-id" then Datastore::ATTR_ANCHOR_NODE_ID
                        when "status"         then Datastore::ATTR_STATUS
+                       when "admin-list"     then Datastore::ATTR_ADMIN_LIST
+                       when "node-list"      then Datastore::ATTR_NODE_LIST
                        else
-                         STDERR.puts "Unsupported attribute: #{attribute} (supported: anchor-node-id, status)"
+                         STDERR.puts "Unsupported attribute: #{attribute} (supported: anchor-node-id, status, admin-list, node-list)"
                          return 2
                        end
 
         value = read_attribute(ctx, node_id, endpoint_id, Datastore::CLUSTER_ID, attribute_id)
-        puts attribute == "status" ? format_status(value) : format_anchor_node_id(value)
+        output.puts case attribute
+        when "status"     then format_status(value)
+        when "admin-list" then format_admin_list(value)
+        when "node-list"  then format_node_list(value)
+        else                   format_anchor_node_id(value)
+        end
         0
       end
 
@@ -62,6 +69,33 @@ module ChipTool
       def format_status(value : TLV::Any) : String
         status = Datastore::DatastoreStatusEntryStruct.from_slice(value.to_slice)
         "Status: #{status.state} (updated: #{status.update_timestamp}, failure: #{status.failure_code})"
+      end
+
+      def format_admin_list(value : TLV::Any) : String
+        entries = Array(Datastore::DatastoreAdministratorInformationEntryStruct).from_tlv(value.to_slice)
+        String.build do |io|
+          io << "AdminList: " << entries.size << " entries"
+          entries.each do |entry|
+            io << '\n' << "  NodeID: 0x" << entry.node_id.to_s(16)
+            io << ", FriendlyName: " << entry.friendly_name
+            io << ", VendorID: " << entry.vendor_id
+            io << ", ICAC bytes: " << entry.icac.size
+          end
+        end
+      end
+
+      def format_node_list(value : TLV::Any) : String
+        entries = Array(Datastore::DatastoreNodeInformationEntryStruct).from_tlv(value.to_slice)
+        String.build do |io|
+          io << "NodeList: " << entries.size << " entries"
+          entries.each do |entry|
+            status = entry.commissioning_status_entry
+            io << '\n' << "  NodeID: 0x" << entry.node_id.to_s(16)
+            io << ", FriendlyName: " << entry.friendly_name
+            io << ", State: " << status.state
+            io << ", FailureCode: " << status.failure_code
+          end
+        end
       end
 
       private def parse_args(args : Array(String), usage : String) : {String, UInt64, UInt16}?
