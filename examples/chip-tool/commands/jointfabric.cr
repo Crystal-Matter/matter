@@ -34,7 +34,7 @@ module ChipTool
         0
       end
 
-      def read_datastore(ctx : Context, args : Array(String)) : Int32
+      def read_datastore(ctx : Context, args : Array(String), output : IO = STDOUT) : Int32
         parsed = parse_args(args, "jointfabricdatastore read <anchor-node-id|status|admin-list|node-list>")
         return 2 unless parsed
         attribute, node_id, endpoint_id = parsed
@@ -49,7 +49,7 @@ module ChipTool
                        end
 
         value = read_attribute(ctx, node_id, endpoint_id, Datastore::CLUSTER_ID, attribute_id)
-        puts case attribute
+        output.puts case attribute
         when "status"     then format_status(value)
         when "admin-list" then format_admin_list(value)
         when "node-list"  then format_node_list(value)
