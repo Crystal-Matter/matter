@@ -14,7 +14,7 @@ module ChipTool
         Registry.register("jointfabricadministrator", "read", "Read AdministratorFabricIndex") do |ctx, args|
           read_administrator(ctx, args)
         end
-        Registry.register("jointfabricdatastore", "read", "Read AnchorNodeID, Status, AdminList, or NodeList") do |ctx, args|
+        Registry.register("jointfabricdatastore", "read", "Read AnchorNodeID, Status, AdminList, NodeList, or GroupList") do |ctx, args|
           read_datastore(ctx, args)
         end
       end
@@ -35,7 +35,7 @@ module ChipTool
       end
 
       def read_datastore(ctx : Context, args : Array(String), output : IO = STDOUT) : Int32
-        parsed = parse_args(args, "jointfabricdatastore read <anchor-node-id|status|admin-list|node-list>")
+        parsed = parse_args(args, "jointfabricdatastore read <anchor-node-id|status|admin-list|node-list|group-list>")
         return 2 unless parsed
         attribute, node_id, endpoint_id = parsed
         attribute_id = case attribute
@@ -43,8 +43,9 @@ module ChipTool
                        when "status"         then Datastore::ATTR_STATUS
                        when "admin-list"     then Datastore::ATTR_ADMIN_LIST
                        when "node-list"      then Datastore::ATTR_NODE_LIST
+                       when "group-list"     then Datastore::ATTR_GROUP_LIST
                        else
-                         STDERR.puts "Unsupported attribute: #{attribute} (supported: anchor-node-id, status, admin-list, node-list)"
+                         STDERR.puts "Unsupported attribute: #{attribute} (supported: anchor-node-id, status, admin-list, node-list, group-list)"
                          return 2
                        end
 
@@ -53,6 +54,7 @@ module ChipTool
         when "status"     then format_status(value)
         when "admin-list" then format_admin_list(value)
         when "node-list"  then format_node_list(value)
+        when "group-list" then format_group_list(value)
         else                   format_anchor_node_id(value)
         end
         0
@@ -94,6 +96,21 @@ module ChipTool
             io << ", FriendlyName: " << entry.friendly_name
             io << ", State: " << status.state
             io << ", FailureCode: " << status.failure_code
+          end
+        end
+      end
+
+      def format_group_list(value : TLV::Any) : String
+        entries = Array(Datastore::DatastoreGroupInformationEntryStruct).from_tlv(value.to_slice)
+        String.build do |io|
+          io << "GroupList: " << entries.size << " entries"
+          entries.each do |entry|
+            io << '\n' << "  GroupID: 0x" << entry.group_id.to_s(16)
+            io << ", FriendlyName: " << entry.friendly_name
+            io << ", KeySetID: " << (entry.group_key_set_id.try(&.to_s) || "null")
+            io << ", GroupCAT: " << (entry.group_cat.try(&.to_s) || "null")
+            io << ", GroupCATVersion: " << (entry.group_cat_version.try(&.to_s) || "null")
+            io << ", Permission: " << entry.group_permission
           end
         end
       end
