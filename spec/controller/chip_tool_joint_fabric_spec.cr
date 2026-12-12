@@ -66,4 +66,20 @@ describe ChipTool::Commands::JointFabric do
     ChipTool::Commands::JointFabric.format_node_list(node_value).should eq(
       "NodeList: 1 entries\n  NodeID: 0xa203, FriendlyName: SDK pending node, State: Pending, FailureCode: 0")
   end
+
+  it "decodes and prints typed Datastore groups with nullable fields" do
+    group = Jfd::DatastoreGroupInformationEntryStruct.new(0x1234_u64,
+      "SDK group", nil, nil, nil, Jfd::DatastoreAccessControlEntryPrivilegeEnum::View)
+    linked = Jfd::DatastoreGroupInformationEntryStruct.new(0x1235_u64,
+      "Linked group", 2_u16, 3_u16, 4_u16,
+      Jfd::DatastoreAccessControlEntryPrivilegeEnum::Manage)
+    report = joint_fabric_attribute_report(1_u16, Jfd::CLUSTER_ID,
+      Jfd::ATTR_GROUP_LIST, TLV::Any.from_slice([group, linked].to_tlv))
+    value = ChipTool::Commands::JointFabric.extract_attribute(report, 1_u16,
+      Jfd::CLUSTER_ID, Jfd::ATTR_GROUP_LIST)
+    expected = "GroupList: 2 entries\n" +
+               "  GroupID: 0x1234, FriendlyName: SDK group, KeySetID: null, GroupCAT: null, GroupCATVersion: null, Permission: View\n" +
+               "  GroupID: 0x1235, FriendlyName: Linked group, KeySetID: 2, GroupCAT: 3, GroupCATVersion: 4, Permission: Manage"
+    ChipTool::Commands::JointFabric.format_group_list(value).should eq(expected)
+  end
 end

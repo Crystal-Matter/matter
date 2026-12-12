@@ -378,6 +378,16 @@ module SdkJfaInverseDriver
              added.group_permission == SdkDatastore::DatastoreAccessControlEntryPrivilegeEnum::View
         raise Matter::ProtocolError.new("SDK Datastore AddGroup returned different group fields")
       end
+      cli_group_list = IO::Memory.new
+      unless ChipTool::Commands::JointFabric.read_datastore(chip_context,
+               ["group-list", SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s], cli_group_list) == 0
+        raise Matter::ProtocolError.new("Crystal chip-tool could not read the SDK JFA GroupList")
+      end
+      expected_group = "GroupID: 0x#{TEST_GROUP_ID.to_s(16)}, FriendlyName: Crystal SDK group, " +
+                       "KeySetID: null, GroupCAT: null, GroupCATVersion: null, Permission: View"
+      unless cli_group_list.to_s.includes?(expected_group)
+        raise Matter::ProtocolError.new("Crystal chip-tool decoded different SDK JFA GroupList fields")
+      end
       invoke_datastore(im, session, peer, SdkDatastore::CMD_UPDATE_GROUP,
         SdkDatastore::UpdateGroupRequest.new(TEST_GROUP_ID, "Crystal SDK group updated", nil, nil, nil, nil).to_slice)
       updated = group_list(im, session, peer).find(&.group_id.==(TEST_GROUP_ID.to_u64)) ||
@@ -385,6 +395,16 @@ module SdkJfaInverseDriver
       unless updated.friendly_name == "Crystal SDK group updated" &&
              updated.group_permission == SdkDatastore::DatastoreAccessControlEntryPrivilegeEnum::View
         raise Matter::ProtocolError.new("SDK Datastore UpdateGroup did not preserve group fields")
+      end
+      cli_group_list = IO::Memory.new
+      unless ChipTool::Commands::JointFabric.read_datastore(chip_context,
+               ["group-list", SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s], cli_group_list) == 0
+        raise Matter::ProtocolError.new("Crystal chip-tool could not reread the SDK JFA GroupList")
+      end
+      expected_group = "GroupID: 0x#{TEST_GROUP_ID.to_s(16)}, FriendlyName: Crystal SDK group updated, " +
+                       "KeySetID: null, GroupCAT: null, GroupCATVersion: null, Permission: View"
+      unless cli_group_list.to_s.includes?(expected_group)
+        raise Matter::ProtocolError.new("Crystal chip-tool decoded different updated SDK JFA GroupList fields")
       end
       invoke_datastore(im, session, peer, SdkDatastore::CMD_REMOVE_GROUP,
         SdkDatastore::RemoveGroupRequest.new(TEST_GROUP_ID).to_slice)
