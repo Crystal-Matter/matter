@@ -97,6 +97,9 @@ Datastore access can also inspect the Anchor node and Datastore status:
 ./bin/chip-tool-crystal jointfabricdatastore add-key-set 0x1235 trust-first @/secure/epoch0.bin 2220000 null null null null 0xA101 1
 ./bin/chip-tool-crystal jointfabricdatastore update-key-set 0x1235 trust-first @/secure/epoch0-next.bin 2220001 null null null null 0xA101 1
 ./bin/chip-tool-crystal jointfabricdatastore remove-key-set 0x1235 0xA101 1
+./bin/chip-tool-crystal jointfabricdatastore add-admin 0xA102 "Second administrator" 0xFFF1 @/secure/admin-icac.der 0xA101 1
+./bin/chip-tool-crystal jointfabricdatastore update-admin 0xA102 "Updated administrator" null 0xA101 1
+./bin/chip-tool-crystal jointfabricdatastore remove-admin 0xA102 0xA101 1
 ```
 
 These commands use the selected controller fabric and its CASE credentials.
@@ -128,4 +131,12 @@ times must increase, and the third pair requires the second. The CLI reads
 keys from files so they are absent from shell command arguments and never
 prints key bytes. Protect the key files with host filesystem permissions.
 `remove-key-set` takes key set ID, node ID, and endpoint ID.
+The administrator commands add, update, or remove an AdminList entry over
+CASE. `add-admin` takes administrator node ID, friendly name, vendor ID, a
+DER ICAC file prefixed with `@`, Datastore node ID, and endpoint ID.
+`update-admin` takes administrator node ID, friendly name or `null`, ICAC file
+or `null`, Datastore node ID, and endpoint ID. `remove-admin` takes
+administrator node ID, Datastore node ID, and endpoint ID. The CLI reads
+ICAC bytes from a file and prints only the command result; protect the file
+with host filesystem permissions.
 

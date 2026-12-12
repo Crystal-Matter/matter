@@ -524,9 +524,13 @@ module SdkJfaInverseDriver
       end
       test_icac = fabric.intermediate_cert ||
                   raise Matter::ConfigurationError.new("Anchor ICAC is missing")
-      invoke_datastore(im, session, peer, SdkDatastore::CMD_ADD_ADMIN,
-        SdkDatastore::AddAdminRequest.new(TEST_ADMIN_ID, "Crystal SDK administrator",
-          TEST_ADMIN_VENDOR_ID, test_icac).to_slice)
+      admin_icac_path = File.join(File.dirname(path), "sdk-jfa-test-admin-icac.der")
+      File.write(admin_icac_path, test_icac)
+      unless ChipTool::Commands::JointFabric.run_admin_command(chip_context, "add-admin",
+               [TEST_ADMIN_ID.to_s, "Crystal SDK administrator", TEST_ADMIN_VENDOR_ID.to_s,
+                "@#{admin_icac_path}", SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s], IO::Memory.new) == 0
+        raise Matter::ProtocolError.new("Crystal chip-tool could not add an SDK JFA administrator")
+      end
       added_admin = admin_list(im, session, peer).find(&.node_id.==(TEST_ADMIN_ID)) ||
                     raise Matter::ProtocolError.new("SDK Datastore AddAdmin did not update AdminList")
       unless added_admin.friendly_name == "Crystal SDK administrator" &&
@@ -541,17 +545,22 @@ module SdkJfaInverseDriver
       unless cli_admin_list.to_s.includes?("NodeID: 0x#{TEST_ADMIN_ID.to_s(16)}, FriendlyName: Crystal SDK administrator, VendorID: #{TEST_ADMIN_VENDOR_ID}")
         raise Matter::ProtocolError.new("Crystal chip-tool decoded different SDK JFA AdminList fields")
       end
-      invoke_datastore(im, session, peer, SdkDatastore::CMD_UPDATE_ADMIN,
-        SdkDatastore::UpdateAdminRequest.new(TEST_ADMIN_ID,
-          friendly_name: "Crystal SDK administrator updated").to_slice)
+      unless ChipTool::Commands::JointFabric.run_admin_command(chip_context, "update-admin",
+               [TEST_ADMIN_ID.to_s, "Crystal SDK administrator updated", "null",
+                SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s], IO::Memory.new) == 0
+        raise Matter::ProtocolError.new("Crystal chip-tool could not update an SDK JFA administrator")
+      end
       updated_admin = admin_list(im, session, peer).find(&.node_id.==(TEST_ADMIN_ID)) ||
                       raise Matter::ProtocolError.new("SDK Datastore UpdateAdmin removed the administrator")
       unless updated_admin.friendly_name == "Crystal SDK administrator updated" &&
              updated_admin.vendor_id == TEST_ADMIN_VENDOR_ID && updated_admin.icac == test_icac
         raise Matter::ProtocolError.new("SDK Datastore UpdateAdmin did not preserve vendor and ICAC")
       end
-      invoke_datastore(im, session, peer, SdkDatastore::CMD_REMOVE_ADMIN,
-        SdkDatastore::RemoveAdminRequest.new(TEST_ADMIN_ID).to_slice)
+      unless ChipTool::Commands::JointFabric.run_admin_command(chip_context, "remove-admin",
+               [TEST_ADMIN_ID.to_s, SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s], IO::Memory.new) == 0
+        raise Matter::ProtocolError.new("Crystal chip-tool could not remove an SDK JFA administrator")
+      end
+      File.delete(admin_icac_path)
       final_admins = admin_list(im, session, peer)
       if final_admins.any?(&.node_id.==(TEST_ADMIN_ID)) ||
          final_admins.map(&.node_id).sort! != entries.map(&.node_id).sort!
