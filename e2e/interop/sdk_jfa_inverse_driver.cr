@@ -613,6 +613,15 @@ module SdkJfaInverseDriver
         sleep 1.second
       end
       puts "PASS: SDK JFA delivered a group key set and membership to a live Crystal switch"
+      cli_node_key_sets = IO::Memory.new
+      unless ChipTool::Commands::JointFabric.read_datastore(chip_context,
+               ["node-key-set-list", SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s], cli_node_key_sets) == 0
+        raise Matter::ProtocolError.new("Crystal chip-tool could not read the SDK JFA NodeKeySetList")
+      end
+      expected_node_key = "NodeID: 0x#{TEST_LIVE_NODE_ID.to_s(16)}, KeySetID: #{TEST_KEY_SET_ID}, State: Committed"
+      unless cli_node_key_sets.to_s.includes?(expected_node_key)
+        raise Matter::ProtocolError.new("Crystal chip-tool did not decode the committed SDK JFA node key set")
+      end
 
       invoke_datastore(im, session, peer, SdkDatastore::CMD_REMOVE_GROUP_ID_FROM_ENDPOINT_FOR_NODE,
         SdkDatastore::RemoveGroupIDFromEndpointForNodeRequest.new(
@@ -632,6 +641,14 @@ module SdkJfaInverseDriver
           raise Matter::TimeoutError.new("SDK JFA did not remove the live switch group membership and key set")
         end
         sleep 1.second
+      end
+      cli_node_key_sets = IO::Memory.new
+      unless ChipTool::Commands::JointFabric.read_datastore(chip_context,
+               ["node-key-set-list", SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s], cli_node_key_sets) == 0
+        raise Matter::ProtocolError.new("Crystal chip-tool could not reread the SDK JFA NodeKeySetList")
+      end
+      if cli_node_key_sets.to_s.includes?(expected_node_key)
+        raise Matter::ProtocolError.new("Crystal chip-tool still shows the removed SDK JFA node key set")
       end
       invoke_datastore(im, session, peer, SdkDatastore::CMD_REMOVE_GROUP,
         SdkDatastore::RemoveGroupRequest.new(TEST_GROUP_ID).to_slice)

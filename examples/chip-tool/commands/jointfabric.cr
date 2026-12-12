@@ -14,7 +14,7 @@ module ChipTool
         Registry.register("jointfabricadministrator", "read", "Read AdministratorFabricIndex") do |ctx, args|
           read_administrator(ctx, args)
         end
-        Registry.register("jointfabricdatastore", "read", "Read AnchorNodeID, Status, AdminList, NodeList, GroupList, or GroupKeySetList") do |ctx, args|
+        Registry.register("jointfabricdatastore", "read", "Read AnchorNodeID, Status, AdminList, NodeList, GroupList, GroupKeySetList, or NodeKeySetList") do |ctx, args|
           read_datastore(ctx, args)
         end
       end
@@ -35,7 +35,7 @@ module ChipTool
       end
 
       def read_datastore(ctx : Context, args : Array(String), output : IO = STDOUT) : Int32
-        parsed = parse_args(args, "jointfabricdatastore read <anchor-node-id|status|admin-list|node-list|group-list|group-key-set-list>")
+        parsed = parse_args(args, "jointfabricdatastore read <anchor-node-id|status|admin-list|node-list|group-list|group-key-set-list|node-key-set-list>")
         return 2 unless parsed
         attribute, node_id, endpoint_id = parsed
         attribute_id = case attribute
@@ -45,8 +45,9 @@ module ChipTool
                        when "node-list"          then Datastore::ATTR_NODE_LIST
                        when "group-list"         then Datastore::ATTR_GROUP_LIST
                        when "group-key-set-list" then Datastore::ATTR_GROUP_KEY_SET_LIST
+                       when "node-key-set-list"  then Datastore::ATTR_NODE_KEY_SET_LIST
                        else
-                         STDERR.puts "Unsupported attribute: #{attribute} (supported: anchor-node-id, status, admin-list, node-list, group-list, group-key-set-list)"
+                         STDERR.puts "Unsupported attribute: #{attribute} (supported: anchor-node-id, status, admin-list, node-list, group-list, group-key-set-list, node-key-set-list)"
                          return 2
                        end
 
@@ -57,6 +58,7 @@ module ChipTool
         when "node-list"          then format_node_list(value)
         when "group-list"         then format_group_list(value)
         when "group-key-set-list" then format_group_key_set_list(value)
+        when "node-key-set-list"  then format_node_key_set_list(value)
         else                           format_anchor_node_id(value)
         end
         0
@@ -130,6 +132,21 @@ module ChipTool
             io << ", EpochStartTime1: " << (entry.epoch_start_time1.try(&.to_s) || "null")
             io << ", EpochKey2 bytes: " << (entry.epoch_key2.try(&.size.to_s) || "null")
             io << ", EpochStartTime2: " << (entry.epoch_start_time2.try(&.to_s) || "null")
+          end
+        end
+      end
+
+      def format_node_key_set_list(value : TLV::Any) : String
+        entries = Array(Datastore::DatastoreNodeKeySetEntryStruct).from_tlv(value.to_slice)
+        String.build do |io|
+          io << "NodeKeySetList: " << entries.size << " entries"
+          entries.each do |entry|
+            status = entry.status_entry
+            io << '\n' << "  NodeID: 0x" << entry.node_id.to_s(16)
+            io << ", KeySetID: " << entry.group_key_set_id
+            io << ", State: " << status.state
+            io << ", Updated: " << status.update_timestamp
+            io << ", FailureCode: " << status.failure_code
           end
         end
       end
