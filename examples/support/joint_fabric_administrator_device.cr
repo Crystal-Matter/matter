@@ -325,6 +325,7 @@ module MatterJointFabricAdministrator
       getter test_friendly_name : String? = nil
       getter? jcm : Bool
       getter? interrupt_after_jcm_add_icac : Bool = false
+      getter? interrupt_after_jcm_commissioning_complete : Bool = false
       getter trusted_icac_public_key_b : Bytes?
       getter peer_admin_jfa_endpoint_id : UInt16?
       getter anchor_node_id : UInt64?
