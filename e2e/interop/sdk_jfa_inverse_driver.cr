@@ -622,6 +622,16 @@ module SdkJfaInverseDriver
       unless cli_node_key_sets.to_s.includes?(expected_node_key)
         raise Matter::ProtocolError.new("Crystal chip-tool did not decode the committed SDK JFA node key set")
       end
+      cli_endpoint_groups = IO::Memory.new
+      unless ChipTool::Commands::JointFabric.read_datastore(chip_context,
+               ["endpoint-group-id-list", SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s], cli_endpoint_groups) == 0
+        raise Matter::ProtocolError.new("Crystal chip-tool could not read the SDK JFA EndpointGroupIDList")
+      end
+      expected_endpoint_group = "NodeID: 0x#{TEST_LIVE_NODE_ID.to_s(16)}, EndpointID: #{SWITCH_ENDPOINT}, " +
+                                "GroupID: 0x#{TEST_GROUP_ID.to_s(16)}, State: Committed"
+      unless cli_endpoint_groups.to_s.includes?(expected_endpoint_group)
+        raise Matter::ProtocolError.new("Crystal chip-tool did not decode the committed SDK JFA endpoint group")
+      end
 
       invoke_datastore(im, session, peer, SdkDatastore::CMD_REMOVE_GROUP_ID_FROM_ENDPOINT_FOR_NODE,
         SdkDatastore::RemoveGroupIDFromEndpointForNodeRequest.new(
@@ -649,6 +659,14 @@ module SdkJfaInverseDriver
       end
       if cli_node_key_sets.to_s.includes?(expected_node_key)
         raise Matter::ProtocolError.new("Crystal chip-tool still shows the removed SDK JFA node key set")
+      end
+      cli_endpoint_groups = IO::Memory.new
+      unless ChipTool::Commands::JointFabric.read_datastore(chip_context,
+               ["endpoint-group-id-list", SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s], cli_endpoint_groups) == 0
+        raise Matter::ProtocolError.new("Crystal chip-tool could not reread the SDK JFA EndpointGroupIDList")
+      end
+      if cli_endpoint_groups.to_s.includes?(expected_endpoint_group)
+        raise Matter::ProtocolError.new("Crystal chip-tool still shows the removed SDK JFA endpoint group")
       end
       invoke_datastore(im, session, peer, SdkDatastore::CMD_REMOVE_GROUP,
         SdkDatastore::RemoveGroupRequest.new(TEST_GROUP_ID).to_slice)

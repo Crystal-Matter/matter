@@ -122,4 +122,21 @@ describe ChipTool::Commands::JointFabric do
                "  NodeID: 0xa205, KeySetID: 12, State: CommitFailed, Updated: 789, FailureCode: 7"
     ChipTool::Commands::JointFabric.format_node_key_set_list(value).should eq(expected)
   end
+
+  it "decodes and prints typed Datastore endpoint group delivery status" do
+    committed = Jfd::DatastoreEndpointGroupIDEntryStruct.new(0xA203_u64, 1_u16, 0x1234_u16,
+      Jfd::DatastoreStatusEntryStruct.new(Jfd::DatastoreStateEnum::Committed,
+        123_u32, Jfd::NO_FAILURE_CODE))
+    failed = Jfd::DatastoreEndpointGroupIDEntryStruct.new(0xA204_u64, 2_u16, 0x1235_u16,
+      Jfd::DatastoreStatusEntryStruct.new(Jfd::DatastoreStateEnum::CommitFailed,
+        456_u32, 7_u8))
+    report = joint_fabric_attribute_report(1_u16, Jfd::CLUSTER_ID,
+      Jfd::ATTR_ENDPOINT_GROUP_ID_LIST, TLV::Any.from_slice([committed, failed].to_tlv))
+    value = ChipTool::Commands::JointFabric.extract_attribute(report, 1_u16,
+      Jfd::CLUSTER_ID, Jfd::ATTR_ENDPOINT_GROUP_ID_LIST)
+    expected = "EndpointGroupIDList: 2 entries\n" +
+               "  NodeID: 0xa203, EndpointID: 1, GroupID: 0x1234, State: Committed, Updated: 123, FailureCode: 0\n" +
+               "  NodeID: 0xa204, EndpointID: 2, GroupID: 0x1235, State: CommitFailed, Updated: 456, FailureCode: 7"
+    ChipTool::Commands::JointFabric.format_endpoint_group_id_list(value).should eq(expected)
+  end
 end
