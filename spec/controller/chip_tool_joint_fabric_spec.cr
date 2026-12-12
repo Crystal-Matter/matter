@@ -16,6 +16,48 @@ private def joint_fabric_attribute_report(endpoint_id : UInt16, cluster_id : UIn
 end
 
 describe ChipTool::Commands::JointFabric do
+  it "encodes typed endpoint metadata and group membership commands" do
+    update = JfCli.parse_endpoint_command("update-endpoint-for-node",
+      ["0xB101", "2", "Dining switch", "0xA101", "1"]) ||
+             raise Matter::ProtocolError.new("update-endpoint-for-node argument parsing failed")
+    update.command_id.should eq(Jfd::CMD_UPDATE_ENDPOINT_FOR_NODE)
+    update.node_id.should eq(0xA101_u64)
+    update.endpoint_id.should eq(1_u16)
+    updated = Jfd::UpdateEndpointForNodeRequest.from_slice(update.fields)
+    updated.node_id.should eq(0xB101_u64)
+    updated.endpoint_id.should eq(2_u16)
+    updated.friendly_name.should eq("Dining switch")
+
+    add = JfCli.parse_endpoint_command("add-group-id-to-endpoint-for-node",
+      ["0xB101", "2", "0x1234", "0xA101", "1"]) ||
+          raise Matter::ProtocolError.new("add-group-id-to-endpoint-for-node argument parsing failed")
+    add.command_id.should eq(Jfd::CMD_ADD_GROUP_ID_TO_ENDPOINT_FOR_NODE)
+    added = Jfd::AddGroupIDToEndpointForNodeRequest.from_slice(add.fields)
+    added.node_id.should eq(0xB101_u64)
+    added.endpoint_id.should eq(2_u16)
+    added.group_id.should eq(0x1234_u16)
+
+    remove = JfCli.parse_endpoint_command("remove-group-id-from-endpoint-for-node",
+      ["0xB101", "2", "0x1234", "0xA101", "1"]) ||
+             raise Matter::ProtocolError.new("remove-group-id-from-endpoint-for-node argument parsing failed")
+    remove.command_id.should eq(Jfd::CMD_REMOVE_GROUP_ID_FROM_ENDPOINT_FOR_NODE)
+    removed = Jfd::RemoveGroupIDFromEndpointForNodeRequest.from_slice(remove.fields)
+    removed.node_id.should eq(0xB101_u64)
+    removed.endpoint_id.should eq(2_u16)
+    removed.group_id.should eq(0x1234_u16)
+  end
+
+  it "rejects malformed endpoint group arguments before CASE" do
+    JfCli.parse_endpoint_command("update-endpoint-for-node", ["0xB101"]).should be_nil
+    expect_raises(ArgumentError, /requires a friendly name/) do
+      JfCli.parse_endpoint_command("update-endpoint-for-node", ["0xB101", "2", "null", "0xA101", "1"])
+    end
+    expect_raises(ArgumentError, /invalid group-id/) do
+      JfCli.parse_endpoint_command("add-group-id-to-endpoint-for-node",
+        ["0xB101", "2", "0x10000", "0xA101", "1"])
+    end
+  end
+
   it "encodes typed Datastore node lifecycle commands" do
     add = JfCli.parse_node_command("add-pending-node", ["0xB101", "Kitchen switch", "0xA101", "1"]) ||
           raise Matter::ProtocolError.new("add-pending-node argument parsing failed")

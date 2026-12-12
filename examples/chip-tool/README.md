@@ -104,6 +104,9 @@ Datastore access can also inspect the Anchor node and Datastore status:
 ./bin/chip-tool-crystal jointfabricdatastore refresh-node 0xB101 0xA101 1
 ./bin/chip-tool-crystal jointfabricdatastore update-node 0xB101 "Dining switch" 0xA101 1
 ./bin/chip-tool-crystal jointfabricdatastore remove-node 0xB101 0xA101 1
+./bin/chip-tool-crystal jointfabricdatastore update-endpoint-for-node 0xB101 2 "Dining switch endpoint" 0xA101 1
+./bin/chip-tool-crystal jointfabricdatastore add-group-id-to-endpoint-for-node 0xB101 2 0x1234 0xA101 1
+./bin/chip-tool-crystal jointfabricdatastore remove-group-id-from-endpoint-for-node 0xB101 2 0x1234 0xA101 1
 ```
 
 These commands use the selected controller fabric and its CASE credentials.
@@ -148,4 +151,9 @@ update its friendly name, or remove it. Each takes the target node ID followed
 by the Datastore node ID and endpoint ID; `add-pending-node` and `update-node`
 take a required friendly name between them. `refresh-node` requires the
 target device to be reachable with the Administrator's operational credentials.
+The endpoint commands take target node ID and endpoint ID, then a required
+friendly name for `update-endpoint-for-node` or a group ID for membership
+changes, followed by the Datastore node ID and endpoint ID. A group must
+exist in GroupList before it can be assigned to a target endpoint; the
+Administrator delivers the change to the reachable target device.
 
