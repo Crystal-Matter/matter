@@ -1,0 +1,132 @@
+require "../registry"
+
+module ChipTool
+  module Commands
+    # Read-only Joint Fabric inspection. Mutating JCM operations require
+    # explicit trust and user-consent inputs, so they are separate workflows.
+    module JointFabric
+      extend self
+
+      alias Administrator = Matter::Cluster::JointFabricAdministrator
+      alias Datastore = Matter::Cluster::JointFabricDatastore
+
+      def register : Nil
+        Registry.register("jointfabricadministrator", "read", "Read AdministratorFabricIndex") do |ctx, args|
+          read_administrator(ctx, args)
+        end
+        Registry.register("jointfabricdatastore", "read", "Read AnchorNodeID or Status") do |ctx, args|
+          read_datastore(ctx, args)
+        end
+      end
+
+      def read_administrator(ctx : Context, args : Array(String)) : Int32
+        parsed = parse_args(args, "jointfabricadministrator read administrator-fabric-index")
+        return 2 unless parsed
+        attribute, node_id, endpoint_id = parsed
+        unless attribute == "administrator-fabric-index"
+          STDERR.puts "Unsupported attribute: #{attribute} (supported: administrator-fabric-index)"
+          return 2
+        end
+
+        value = read_attribute(ctx, node_id, endpoint_id,
+          Administrator::CLUSTER_ID, Administrator::ATTR_ADMINISTRATOR_FABRIC_INDEX)
+        puts format_administrator_fabric_index(value)
+        0
+      end
+
+      def read_datastore(ctx : Context, args : Array(String)) : Int32
+        parsed = parse_args(args, "jointfabricdatastore read <anchor-node-id|status>")
+        return 2 unless parsed
+        attribute, node_id, endpoint_id = parsed
+        attribute_id = case attribute
+                       when "anchor-node-id" then Datastore::ATTR_ANCHOR_NODE_ID
+                       when "status"         then Datastore::ATTR_STATUS
+                       else
+                         STDERR.puts "Unsupported attribute: #{attribute} (supported: anchor-node-id, status)"
+                         return 2
+                       end
+
+        value = read_attribute(ctx, node_id, endpoint_id, Datastore::CLUSTER_ID, attribute_id)
+        puts attribute == "status" ? format_status(value) : format_anchor_node_id(value)
+        0
+      end
+
+      def format_administrator_fabric_index(value : TLV::Any) : String
+        "AdministratorFabricIndex: #{value.value.nil? ? "null" : value.as_u8.to_s}"
+      end
+
+      def format_anchor_node_id(value : TLV::Any) : String
+        "AnchorNodeID: 0x#{value.as_u64.to_s(16)}"
+      end
+
+      def format_status(value : TLV::Any) : String
+        status = Datastore::DatastoreStatusEntryStruct.from_slice(value.to_slice)
+        "Status: #{status.state} (updated: #{status.update_timestamp}, failure: #{status.failure_code})"
+      end
+
+      private def parse_args(args : Array(String), usage : String) : {String, UInt64, UInt16}?
+        unless args.size == 3
+          STDERR.puts "Usage: #{usage} <node-id> <endpoint-id>"
+          return
+        end
+
+        node_id = parse_u64(args[1]) || raise ArgumentError.new("invalid node-id: #{args[1]}")
+        {args[0], node_id, args[2].to_u16}
+      end
+
+      private def parse_u64(value : String) : UInt64?
+        return if value.empty?
+        if value.starts_with?("0x") || value.starts_with?("0X")
+          value[2..].to_u64?(16)
+        else
+          value.to_u64?
+        end
+      end
+
+      private def read_attribute(ctx : Context, node_id : UInt64, endpoint_id : UInt16,
+                                 cluster_id : UInt32, attribute_id : UInt32) : TLV::Any
+        store = ctx.state_store
+        state = store.load
+        fabric = state.fabric || raise Matter::CommissioningError.new("No controller fabric found; run `pairing code ...` first")
+        peer = Matter::Controller::OperationalPeerResolver.new.resolve(state, fabric, node_id, ctx.timeout)
+
+        borrowed_controller = ctx.client
+        controller = borrowed_controller || Matter::Controller::Client.new(
+          counter_lease: store.counter_lease(state.commissioner_node_id))
+        begin
+          session = ctx.case_pairing.pair(controller, peer, fabric, peer_node_id: node_id, timeout: ctx.timeout)
+          store.update do |current|
+            current.record_node(fabric.fabric_id, Matter::Controller::NodeInfo.new(node_id,
+              Matter::Controller::OperationalPeerResolver.address_hint(peer), peer.port),
+              fabric.root_public_key, fabric.controller_node_id)
+          end
+          report = Matter::Controller::ImClient.new(controller, ctx.timeout).read_attribute(
+            session: session, peer: peer, endpoint_id: endpoint_id,
+            cluster_id: cluster_id, attribute_id: attribute_id)
+          extract_attribute(report, endpoint_id, cluster_id, attribute_id)
+        ensure
+          controller.close unless borrowed_controller
+        end
+      end
+
+      def extract_attribute(report : Matter::InteractionModel::ReportDataMessage,
+                            endpoint_id : UInt16, cluster_id : UInt32, attribute_id : UInt32) : TLV::Any
+        if reports = report.attribute_reports
+          reports.each do |entry|
+            if data = entry.attribute_data
+              path = data.path
+              return data.data if path.endpoint == endpoint_id && path.cluster == cluster_id && path.attribute == attribute_id
+            end
+            if status = entry.attribute_status
+              path = status.path
+              if path.endpoint == endpoint_id && path.cluster == cluster_id && path.attribute == attribute_id
+                raise Matter::ProtocolError.new("Joint Fabric attribute read failed with status #{status.status.status}")
+              end
+            end
+          end
+        end
+        raise Matter::ProtocolError.new("ReportData missing Joint Fabric attribute")
+      end
+    end
+  end
+end

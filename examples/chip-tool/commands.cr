@@ -8,6 +8,7 @@ require "./commands/fixedlabel"
 require "./commands/administratorcommissioning"
 require "./commands/operationalcredentials"
 require "./commands/accesscontrol"
+require "./commands/jointfabric"
 
 module ChipTool
   module Commands
@@ -22,6 +23,7 @@ module ChipTool
       AdministratorCommissioning.register
       OperationalCredentials.register
       AccessControl.register
+      JointFabric.register
     end
   end
 end
