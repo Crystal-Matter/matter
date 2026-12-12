@@ -7,6 +7,16 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Device protocol lock for host updates
+
+- Add `Device#with_protocol_lock`, which runs a block under the protocol lock
+  that inbound requests and subscription reports take. Host fibers, such as a
+  bridge polling its devices, publish several attribute changes inside it so a
+  controller never reads a partially applied change.
+- Document that cluster handlers run under that lock and must not block, and
+  the lock order that deadlocks a node when a host fiber changes attributes
+  while holding a lock a handler waits for.
+
 ### Push AV Interface-1 session probe
 
 - Add an explicit empty first PUT to the publishing point for opt-in Interface-1

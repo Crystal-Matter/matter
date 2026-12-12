@@ -559,6 +559,24 @@ module Matter
       @shutdown_channel.receive?
     end
 
+    # Runs the block holding the node's protocol lock and returns its value.
+    #
+    # Inbound requests, subscription reports and the session sweep all run
+    # under this lock, so cluster read, write and invoke handlers already hold
+    # it: they must finish promptly and must not wait on network I/O or on
+    # another fiber. Attribute setters take it to queue subscription reports.
+    #
+    # A host fiber that changes several attributes, such as a bridge
+    # publishing a bridged device's state, wraps them in this block so a
+    # controller never reads a partially applied change. The lock is
+    # reentrant. Never hold a lock a cluster handler can wait for while
+    # changing attributes outside this block: the handler holds the protocol
+    # lock while it waits, so the two fibers deadlock and the node stops
+    # answering.
+    def with_protocol_lock(&)
+      @message_handler.registry.synchronize { yield }
+    end
+
     # Signals shutdown, stops all services, and unblocks all `await_shutdown` waiters.
     # Safe to call from signal handlers or other fibers.
     def shutdown! : Nil

@@ -267,6 +267,17 @@ Read and Subscribe requests pass typed DataVersionFilterIB values to
 attribute reports from the initial response. The controller can supply these
 filters through `ImClient#read` and `#subscribe`.
 
+Cluster read, write and invoke handlers run under the `SessionRegistry`
+protocol lock, as do subscription reports. While a handler runs no other
+message is processed on any session, so a handler must finish promptly: it
+must not wait on network I/O or on another fiber. Attribute setters take the
+same lock to queue subscription reports, so host code must not change
+attributes while holding a lock a handler can wait for; that order deadlocks
+the node. A bridge acknowledges a write once it has validated and queued it,
+applies it to the bridged device from its own fiber, and publishes the result
+inside `Device#with_protocol_lock`, which also keeps a controller from reading
+a partially applied change.
+
 When a WriteRequest carries an AttributeDataIB DataVersion, `IMHandler`
 compares it with the cluster's current version after access checking and
 returns DataVersionMismatch before invoking the writer if it is stale.
@@ -471,6 +482,8 @@ returned route token for CASE and subsequent interactions.
 
 * `#start` — advertise, start the responder, start the transport. Returns immediately.
 * `#await_shutdown` — blocks until `#shutdown!` is called.
+* `#with_protocol_lock` — runs a block under the protocol lock, for host fibers that publish
+  several attribute changes at once.
 * `#shutdown!` — persist sessions, close the handler, flush and close persistence, close the
   transport, stop the responder.
 
