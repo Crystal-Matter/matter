@@ -220,6 +220,58 @@ def run(args):
                 before_denial_b.get("inspected_administrator_fabric_index") != 1:
             raise RuntimeError("B did not start Joint Commissioning on its original fabric")
 
+        if args.interrupt_after_add_icac:
+            interrupted_env = crystal_dcl_env.copy()
+            interrupted_env["MATTER_JCM_TEST_INTERRUPT_AFTER_ADD_ICAC"] = "1"
+            run_command([str(args.driver), "commission", str(bootstrap), a_code, b_code,
+                         str(b_root), str(a_exchange), str(a_command), str(cross_icac),
+                         "5540", "5541"], logs / "crystal-jcm-post-addicac-interrupted.log",
+                        timeout=360, env=interrupted_env)
+            if cross_icac.exists():
+                raise RuntimeError("Interrupted JCM wrote a completed cross-ICAC result")
+            run_command([str(args.driver), "inspect-interrupted", str(bootstrap)],
+                        logs / "crystal-jcm-pending-before-restart.log")
+            interrupted_anchor = inspect_identity(a_command)
+            admins = interrupted_anchor.get("inspected_datastore_admin_entries")
+            if admins is None or len(admins) != 1:
+                raise RuntimeError("Interrupted JCM promoted B in A Datastore")
+
+            # AddICAC can leave a provisional A fabric under B's fail-safe.
+            # Restart B to require rollback before checking committed state.
+            b.close()
+            processes.remove(b)
+            b = ManagedProcess("crystal-b-interrupted-restart",
+                               [str(args.jfa), "--no-interactive"], b_state, logs, b_env)
+            processes.append(b)
+            b.expect(r"Starting in Operational Mode", 60)
+            b.start_background_drain()
+            rolled_back = inspect_identity(b_command)
+            for field in ("inspected_fabric_count", "inspected_administrator_fabric_index",
+                          "inspected_cross_signed_icac", "inspected_root_public_key",
+                          "inspected_node_id"):
+                if rolled_back.get(field) != before_denial_b.get(field):
+                    raise RuntimeError(f"Post-AddICAC interruption changed B {field} after rollback")
+            fabric_read = jfc.command("operationalcredentials read fabrics 11 0")
+            jfc.expect(r"Fabrics:\s*1\s+entries", 90, fabric_read)
+            jfc.expect(JFC_PROMPT_PATTERN, 30, fabric_read)
+
+            a.close()
+            processes.remove(a)
+            a = ManagedProcess("crystal-a-interrupted-restart",
+                               [str(args.jfa), "--no-interactive"], a_state, logs, a_env)
+            processes.append(a)
+            a.expect(r"Starting in Operational Mode", 60)
+            a.start_background_drain()
+            recovered_anchor = inspect_identity(a_command)
+            recovered_admins = recovered_anchor.get("inspected_datastore_admin_entries")
+            if recovered_admins is None or len(recovered_admins) != 1:
+                raise RuntimeError("Interrupted JCM promoted B in A Datastore after restart")
+            run_command([str(args.driver), "inspect-interrupted", str(bootstrap)],
+                        logs / "crystal-jcm-pending-after-restart.log")
+            print("PASS: official SDK JFC AddICAC interruption preserved A pending state "
+                  "and rolled B back before CommissioningComplete", flush=True)
+            return
+
         for mode, expected in (("wrong-vid", "deny"), ("removed", "deny"),
                                ("active", "accept")):
             write_dcl_state(dcl_state, mode, root_der)
@@ -386,6 +438,7 @@ def main():
     parser.add_argument("--jfa", type=Path, required=True)
     parser.add_argument("--driver", type=Path, required=True)
     parser.add_argument("--log-dir", type=Path, required=True)
+    parser.add_argument("--interrupt-after-add-icac", action="store_true")
     args = parser.parse_args()
     try:
         run(args)
