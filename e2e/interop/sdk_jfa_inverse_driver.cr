@@ -344,6 +344,18 @@ module SdkJfaInverseDriver
       unless added_key_set == first_key_set
         raise Matter::ProtocolError.new("SDK Datastore AddKeySet returned different epoch fields")
       end
+      cli_key_sets = IO::Memory.new
+      unless ChipTool::Commands::JointFabric.read_datastore(chip_context,
+               ["group-key-set-list", SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s], cli_key_sets) == 0
+        raise Matter::ProtocolError.new("Crystal chip-tool could not read the SDK JFA GroupKeySetList")
+      end
+      expected_key_set = "KeySetID: #{TEST_KEY_SET_ID}, SecurityPolicy: TrustFirst, " +
+                         "EpochKey0 bytes: 16, EpochStartTime0: 2220000, " +
+                         "EpochKey1 bytes: null, EpochStartTime1: null, " +
+                         "EpochKey2 bytes: null, EpochStartTime2: null"
+      unless cli_key_sets.to_s.includes?(expected_key_set)
+        raise Matter::ProtocolError.new("Crystal chip-tool decoded different SDK JFA GroupKeySetList metadata")
+      end
       rotated_key_set = SdkDatastore::DatastoreGroupKeySetStruct.new(TEST_KEY_SET_ID,
         SdkDatastore::DatastoreGroupKeySecurityPolicyEnum::TrustFirst,
         Bytes.new(16, 0x22_u8), 2_220_001_u64, nil, nil, nil, nil)
@@ -353,6 +365,18 @@ module SdkJfaInverseDriver
                         raise Matter::ProtocolError.new("SDK Datastore UpdateKeySet removed the key set")
       unless updated_key_set == rotated_key_set
         raise Matter::ProtocolError.new("SDK Datastore UpdateKeySet did not replace the epoch key and time")
+      end
+      cli_key_sets = IO::Memory.new
+      unless ChipTool::Commands::JointFabric.read_datastore(chip_context,
+               ["group-key-set-list", SDK_JFA_ID.to_s, JFA_ENDPOINT.to_s], cli_key_sets) == 0
+        raise Matter::ProtocolError.new("Crystal chip-tool could not reread the SDK JFA GroupKeySetList")
+      end
+      expected_key_set = "KeySetID: #{TEST_KEY_SET_ID}, SecurityPolicy: TrustFirst, " +
+                         "EpochKey0 bytes: 16, EpochStartTime0: 2220001, " +
+                         "EpochKey1 bytes: null, EpochStartTime1: null, " +
+                         "EpochKey2 bytes: null, EpochStartTime2: null"
+      unless cli_key_sets.to_s.includes?(expected_key_set)
+        raise Matter::ProtocolError.new("Crystal chip-tool decoded different rotated SDK JFA GroupKeySetList metadata")
       end
       invoke_datastore(im, session, peer, SdkDatastore::CMD_REMOVE_KEY_SET,
         SdkDatastore::RemoveKeySetRequest.new(TEST_KEY_SET_ID).to_slice)

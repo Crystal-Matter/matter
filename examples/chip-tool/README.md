@@ -82,6 +82,7 @@ Datastore access can also inspect the Anchor node and Datastore status:
 ./bin/chip-tool-crystal jointfabricdatastore read admin-list 0xA101 1
 ./bin/chip-tool-crystal jointfabricdatastore read node-list 0xA101 1
 ./bin/chip-tool-crystal jointfabricdatastore read group-list 0xA101 1
+./bin/chip-tool-crystal jointfabricdatastore read group-key-set-list 0xA101 1
 ```
 
 These commands use the selected controller fabric and its CASE credentials.
@@ -89,4 +90,6 @@ Use `--storage-directory` and, when the store has several fabrics, `--fabric-id`
 to select the same controller state used for commissioning. Datastore reads
 require the Joint Fabric access granted to the Anchor; an ordinary commissioner
 receives an access error.
+`group-key-set-list` prints key set IDs, security policies, epoch key lengths,
+and epoch start times. It does not print the epoch key bytes.
 
