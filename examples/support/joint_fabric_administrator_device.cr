@@ -37,6 +37,14 @@ module MatterJointFabricAdministrator
         paths = Matter::InteractionModel::InvokeRequestMessage.from_slice(payload.to_slice)
           .invoke_requests.map(&.command_path)
         if paths.any? do |path|
+             path.cluster == Matter::Cluster::OperationalCredentials::CLUSTER_ID &&
+             path.command == Matter::Cluster::OperationalCredentials::CMD_ADD_NOC
+           end
+          add_noc_path = "#{@drop_path}.add_noc"
+          count = File.exists?(add_noc_path) ? File.read(add_noc_path).to_i : 0
+          File.write(add_noc_path, (count + 1).to_s)
+        end
+        if paths.any? do |path|
              path.cluster == Matter::Cluster::GeneralCommissioning::CLUSTER_ID &&
              path.command == Matter::Cluster::GeneralCommissioning::CMD_COMMISSIONING_COMPLETE
            end
