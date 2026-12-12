@@ -301,7 +301,7 @@ module SdkJfaInverseDriver
       session = Matter::Controller::Pairing::CasePairing.new.pair(client, peer, fabric,
         peer_node_id: SDK_JFA_ID, timeout: TIMEOUT)
       im = Matter::Controller::ImClient.new(client, TIMEOUT)
-      chip_context = ChipTool::Context.new(File.dirname(path), 10.seconds, state_store)
+      chip_context = ChipTool::Context.new(File.dirname(path), 10.seconds, state_store, client)
       admin_index = attribute(im, session, peer,
         Matter::Cluster::JointFabricAdministrator::CLUSTER_ID,
         Matter::Cluster::JointFabricAdministrator::ATTR_ADMINISTRATOR_FABRIC_INDEX)
