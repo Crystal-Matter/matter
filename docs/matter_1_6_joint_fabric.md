@@ -786,6 +786,21 @@ The [integrated JCM run](https://github.com/Crystal-Matter/matter/actions/runs/3
 passed against merged `develop`, including a streamed Anchor ICAC CSR signature
 and Datastore registration.
 
+The Anchor also keeps a nonce-scoped finalization result in its durable host
+store. It saves the cross-ICAC before sending CommissioningComplete, then marks
+the result acknowledged only after the device returns success and the host
+save completes. The private host result command rejects a missing, unacknowledged,
+or mismatched nonce, fabric, root, node, ICAC key, or JFA endpoint. It also
+rejects replay after the device ceases to be the Anchor. After a lost host command response,
+the controller first confirms B's joined Administrator fabric over fresh
+A-fabric CASE, reads A's acknowledged host result, and validates the returned
+cross-ICAC against its pending issuer and public key before registering B.
+The pre-completion and post-completion interruption fixtures check this across
+Anchor and joining-device restarts. An interruption between B's successful
+CommissioningComplete and A's acknowledgement save remains ambiguous and
+requires operator reconciliation; a pre-ack certificate alone is not proof
+of completion. The private host channel must authenticate its caller.
+
 The manual `sdk-jfc-smoke.yml` workflow also runs the inverse Crystal
 controller to pinned SDK v1.6 JFA scenario. Its fresh Anchor fabric now
 commissions a live Crystal switch, grants the SDK Anchor's Administrator CAT

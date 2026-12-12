@@ -168,6 +168,24 @@ on Linux x64 with Avahi. It can be run locally against prebuilt binaries with
 and `MATTER_INTEROP_JCM_DRIVER_BIN` set. The SDK owns B's root and Anchor ICAC
 private keys; the test only reads public certificates from the Crystal device.
 
+The workflow first runs an isolated failure fixture that interrupts the Anchor
+after the SDK-backed AddICAC exchange and before CommissioningComplete. It
+checks A's durable pending handoff and unpromoted AdminList, then restarts B
+to verify that its provisional A fabric rolls back. The successful JCM run
+uses fresh A, B, and SDK JFC state; the interrupted fixture is discarded
+without treating a pending handoff as a completed join.
+
+A second isolated fixture drops the Anchor command result immediately after
+`CommissioningComplete` succeeds. B restarts with the joined Administrator
+fabric committed while A still holds a pending handoff. The SDK JFC confirms
+its original-fabric CASE read still works; after A restarts, the driver uses
+fresh A-fabric CASE to B and verifies B's committed Administrator index and
+operational credentials. B's restarted host supplies its separately persisted
+cross-ICAC, which the nonce-bound handoff validates against A's trusted root
+and pending joining key. It then checks A's Datastore
+registration and B's unchanged identity. Both interruption fixtures use fresh
+state separate from the successful JCM run.
+
 This direction uses Crystal A's local root issuer to sign the cross-ICAC.
 Using an SDK-owned **A** root remains blocked in Matter SDK v1.6: the JFC
 `GenerateReplyWork` switch handles `ICAC_CSR` only, despite the proto naming
