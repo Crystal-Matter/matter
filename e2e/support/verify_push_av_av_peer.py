@@ -169,6 +169,12 @@ def verify_uploaded_media(received, directory, interface_1_naming=False):
             raise RuntimeError(f"Interface-1 probe/MPD/track-header order is wrong: {first_paths}")
     import xml.etree.ElementTree as ET
     root = ET.fromstring(bytes.fromhex(objects[f"{base}index.mpd"]["body"]))
+    availability_start = root.get("availabilityStartTime")
+    if interface_1_naming:
+        if availability_start != "1970-01-01T00:00:00Z":
+            raise RuntimeError(f"Interface-1 MPD availability start is wrong: {availability_start}")
+    elif availability_start is not None:
+        raise RuntimeError("SDK-compatible MPD unexpectedly has an availability start")
     ns = {"dash": "urn:mpeg:dash:schema:mpd:2011"}
     sets = root.findall(".//dash:AdaptationSet", ns)
     if len(sets) != 2 or [item.get("contentType") for item in sets] != ["video", "audio"]:
