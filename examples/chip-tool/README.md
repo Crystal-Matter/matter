@@ -84,6 +84,7 @@ Datastore access can also inspect the Anchor node and Datastore status:
 ./bin/chip-tool-crystal jointfabricdatastore read group-list 0xA101 1
 ./bin/chip-tool-crystal jointfabricdatastore read group-key-set-list 0xA101 1
 ./bin/chip-tool-crystal jointfabricdatastore read node-key-set-list 0xA101 1
+./bin/chip-tool-crystal jointfabricdatastore read node-acl-list 0xA101 1
 ./bin/chip-tool-crystal jointfabricdatastore read endpoint-group-id-list 0xA101 1
 ./bin/chip-tool-crystal jointfabricdatastore read endpoint-binding-list 0xA101 1
 ./bin/chip-tool-crystal jointfabricdatastore read node-endpoint-list 0xA101 1
@@ -97,6 +98,9 @@ receives an access error.
 `group-key-set-list` prints key set IDs, security policies, epoch key lengths,
 and epoch start times. It does not print the epoch key bytes.
 `node-key-set-list` prints each node's key set ID and delivery status.
+`node-acl-list` prints each node's ACL list ID, privilege, authentication mode,
+subjects, nullable targets, and delivery status; storage-only delivery history
+is omitted.
 `endpoint-group-id-list` prints each node endpoint's group ID and delivery status.
 `endpoint-binding-list` prints each node endpoint's binding target, list ID, and delivery status.
 `node-endpoint-list` prints each discovered node endpoint and its friendly name.
