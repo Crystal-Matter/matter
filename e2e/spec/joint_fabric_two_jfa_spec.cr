@@ -1014,13 +1014,12 @@ describe "three provisioned Joint Fabric Administrators" do
       attribute_id: Matter::Cluster::JointFabricAdministrator::ATTR_ADMINISTRATOR_FABRIC_INDEX)
     b_index_report.attribute_reports.as(Array(Matter::InteractionModel::AttributeReportIB))
       .first.attribute_data.as(Matter::InteractionModel::AttributeDataIB).data.as(TLV::Any).as_u8.should eq(1_u8)
-    b_csr_without_failsafe = joiner_im.invoke(session: joiner_session, peer: joiner_peer,
-      endpoint_id: 2_u16,
-      cluster_id: Matter::Cluster::JointFabricAdministrator::CLUSTER_ID,
-      command_id: Matter::Cluster::JointFabricAdministrator::CMD_ICACCSR_REQUEST,
-      fields: Bytes.empty)
-    b_csr_without_failsafe.invoke_responses.first.command_status.as(Matter::InteractionModel::CommandStatusIB)
-      .status.status.should eq(Matter::InteractionModel::StatusCode::FailsafeRequired.value)
+    joiner_chip_context = ChipTool::Context.new(E2E::LOG_DIR, E2E::COMMAND_TIMEOUT, joiner_store, joiner_client)
+    csr_error = expect_raises(Matter::ClusterError) do
+      ChipTool::Commands::JointFabric.run_icaccsr_request(joiner_chip_context,
+        ["0xB102", MatterJointFabricAdministrator::Device::BOOTSTRAP_JFA_ENDPOINT_ID.to_s], IO::Memory.new)
+    end
+    csr_error.status.should eq(Matter::InteractionModel::StatusCode::FailsafeRequired)
 
     if ENV["MATTER_E2E_SDK16_MIGRATION"]? == "1"
       # Migrate a pinned SDK v1.6 ordinary device while A and B still have

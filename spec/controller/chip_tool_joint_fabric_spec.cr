@@ -15,7 +15,37 @@ private def joint_fabric_attribute_report(endpoint_id : UInt16, cluster_id : UIn
     attribute_reports: [Matter::InteractionModel::AttributeReportIB.new(attribute_data: data)])
 end
 
+private def joint_fabric_csr_response(result : Jfa::ICACCSRResponse, command : UInt32 = Jfa::CMD_ICACCSR_REQUEST_RESPONSE)
+  path = Matter::InteractionModel::CommandPath.new(endpoint: 2_u16, cluster: Jfa::CLUSTER_ID, command: command)
+  data = Matter::InteractionModel::CommandDataIBTlv.new(path, TLV::Any.from_slice(result.to_slice))
+  Matter::InteractionModel::InvokeResponseMessage.new(invoke_responses: [
+    Matter::InteractionModel::InvokeResponseIB.new(command_data: data),
+  ])
+end
+
 describe ChipTool::Commands::JointFabric do
+  it "returns the CSR only for the requested administrator response path" do
+    csr = Bytes[0x30, 0x00, 0xff]
+    result = Jfa::ICACCSRResponse.new(Jfa::ICACCSRResponseStatusCodeEnum::OK, csr)
+    response = joint_fabric_csr_response(result)
+    JfCli.decode_icaccsr(response, 2_u16).should eq(csr)
+    expect_raises(Matter::ProtocolError) { JfCli.decode_icaccsr(response, 1_u16) }
+    expect_raises(Matter::ProtocolError) do
+      JfCli.decode_icaccsr(joint_fabric_csr_response(result, Jfa::CMD_ICACCSR_REQUEST), 2_u16)
+    end
+  end
+
+  it "distinguishes administrator refusal from missing CSR bytes" do
+    busy = Jfa::ICACCSRResponse.new(Jfa::ICACCSRResponseStatusCodeEnum::Busy)
+    expect_raises(Matter::CommissioningError, /Busy/) do
+      JfCli.decode_icaccsr(joint_fabric_csr_response(busy), 2_u16)
+    end
+    [nil, Bytes.empty].each do |csr|
+      result = Jfa::ICACCSRResponse.new(Jfa::ICACCSRResponseStatusCodeEnum::OK, csr)
+      expect_raises(Matter::ProtocolError) { JfCli.decode_icaccsr(joint_fabric_csr_response(result), 2_u16) }
+    end
+  end
+
   it "encodes typed Datastore node ACL commands" do
     add = JfCli.parse_acl_command("add-acl-to-node",
       ["0xB101", "view", "case", "0xB102,0xB103",
