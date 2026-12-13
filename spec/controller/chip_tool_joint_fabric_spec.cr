@@ -16,6 +16,59 @@ private def joint_fabric_attribute_report(endpoint_id : UInt16, cluster_id : UIn
 end
 
 describe ChipTool::Commands::JointFabric do
+  it "encodes typed Datastore node ACL commands" do
+    add = JfCli.parse_acl_command("add-acl-to-node",
+      ["0xB101", "view", "case", "0xB102,0xB103",
+       "0x0006:2:null;null:null:0x0100", "0xA101", "1"]) ||
+          raise Matter::ProtocolError.new("add-acl-to-node argument parsing failed")
+    add.command_id.should eq(Jfd::CMD_ADD_ACL_TO_NODE)
+    add.node_id.should eq(0xA101_u64)
+    add.endpoint_id.should eq(1_u16)
+    added = Jfd::AddACLToNodeRequest.from_slice(add.fields)
+    added.node_id.should eq(0xB101_u64)
+    added.acl_entry.privilege.should eq(Jfd::DatastoreAccessControlEntryPrivilegeEnum::View)
+    added.acl_entry.auth_mode.should eq(Jfd::DatastoreAccessControlEntryAuthModeEnum::CASE)
+    added.acl_entry.subjects.should eq([0xB102_u64, 0xB103_u64])
+    targets = added.acl_entry.targets || raise Matter::ProtocolError.new("ACL targets omitted")
+    targets.size.should eq(2)
+    targets[0].cluster.should eq(6_u32)
+    targets[0].endpoint.should eq(2_u16)
+    targets[0].device_type.should be_nil
+    targets[1].cluster.should be_nil
+    targets[1].endpoint.should be_nil
+    targets[1].device_type.should eq(0x0100_u32)
+
+    empty = JfCli.parse_acl_command("add-acl-to-node",
+      ["0xB101", "manage", "group", "null", "[]", "0xA101", "1"]) ||
+            raise Matter::ProtocolError.new("nullable ACL argument parsing failed")
+    empty_acl = Jfd::AddACLToNodeRequest.from_slice(empty.fields).acl_entry
+    empty_acl.privilege.should eq(Jfd::DatastoreAccessControlEntryPrivilegeEnum::Manage)
+    empty_acl.auth_mode.should eq(Jfd::DatastoreAccessControlEntryAuthModeEnum::Group)
+    empty_acl.subjects.should be_nil
+    empty_acl.targets.should eq([] of Jfd::DatastoreAccessControlTargetStruct)
+
+    remove = JfCli.parse_acl_command("remove-acl-from-node", ["12", "0xB101", "0xA101", "1"]) ||
+             raise Matter::ProtocolError.new("remove-acl-from-node argument parsing failed")
+    remove.command_id.should eq(Jfd::CMD_REMOVE_ACL_FROM_NODE)
+    removed = Jfd::RemoveACLFromNodeRequest.from_slice(remove.fields)
+    removed.list_id.should eq(12_u16)
+    removed.node_id.should eq(0xB101_u64)
+  end
+
+  it "rejects malformed node ACL arguments before CASE" do
+    JfCli.parse_acl_command("add-acl-to-node", ["0xB101"]).should be_nil
+    expect_raises(ArgumentError, /invalid auth-mode/) do
+      JfCli.parse_acl_command("add-acl-to-node", ["0xB101", "view", "unknown", "[]", "[]", "0xA101", "1"])
+    end
+    expect_raises(ArgumentError, /invalid ACL subject/) do
+      JfCli.parse_acl_command("add-acl-to-node", ["0xB101", "view", "case", "invalid", "[]", "0xA101", "1"])
+    end
+    expect_raises(ArgumentError, /target requires a cluster/) do
+      JfCli.parse_acl_command("add-acl-to-node", ["0xB101", "view", "case", "[]",
+                                                  "null:null:null", "0xA101", "1"])
+    end
+  end
+
   it "encodes typed Datastore endpoint Binding commands" do
     add = JfCli.parse_binding_command("add-binding-to-endpoint-for-node",
       ["0xB101", "2", "0xB102", "null", "3", "0x0006", "0xA101", "1"]) ||

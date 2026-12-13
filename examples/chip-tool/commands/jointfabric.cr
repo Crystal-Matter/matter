@@ -49,6 +49,11 @@ module ChipTool
             run_binding_command(ctx, action, args)
           end
         end
+        {"add-acl-to-node", "remove-acl-from-node"}.each do |action|
+          Registry.register("jointfabricdatastore", action, "#{action} on the Joint Fabric Datastore") do |ctx, args|
+            run_acl_command(ctx, action, args)
+          end
+        end
       end
 
       def read_administrator(ctx : Context, args : Array(String)) : Int32
@@ -303,6 +308,83 @@ module ChipTool
           request = Datastore::RemoveBindingFromEndpointForNodeRequest.new(list_id,
             target_endpoint_id, target_node_id)
           DatastoreInvocation.new(Datastore::CMD_REMOVE_BINDING_FROM_ENDPOINT_FOR_NODE, request.to_slice, node_id, endpoint_id)
+        end
+      end
+
+      def run_acl_command(ctx : Context, action : String, args : Array(String), output : IO = STDOUT) : Int32
+        invocation = parse_acl_command(action, args)
+        return 2 unless invocation
+        invoke_datastore(ctx, invocation, action)
+        output.puts "#{action}: OK"
+        0
+      end
+
+      def parse_acl_command(action : String, args : Array(String)) : DatastoreInvocation?
+        expected = case action
+                   when "add-acl-to-node"      then 7
+                   when "remove-acl-from-node" then 4
+                   else                             0
+                   end
+        unless expected > 0 && args.size == expected
+          fields = if action == "add-acl-to-node"
+                     "<target-node-id> <privilege> <auth-mode> <subjects> <targets>"
+                   else
+                     "<list-id> <target-node-id>"
+                   end
+          STDERR.puts "Usage: jointfabricdatastore #{action} #{fields} <datastore-node-id> <endpoint-id>"
+          return
+        end
+
+        node_id = parse_u64(args[-2]) || raise ArgumentError.new("invalid datastore-node-id: #{args[-2]}")
+        endpoint_id = parse_required_u16(args[-1], "endpoint-id")
+        if action == "add-acl-to-node"
+          target_node_id = parse_u64(args[0]) || raise ArgumentError.new("invalid target-node-id: #{args[0]}")
+          privilege = parse_permission(args[1]) || raise ArgumentError.new("add-acl-to-node requires a privilege")
+          auth_mode = parse_acl_auth_mode(args[2])
+          acl = Datastore::DatastoreAccessControlEntryStruct.new(privilege, auth_mode,
+            parse_acl_subjects(args[3]), parse_acl_targets(args[4]))
+          request = Datastore::AddACLToNodeRequest.new(target_node_id, acl)
+          DatastoreInvocation.new(Datastore::CMD_ADD_ACL_TO_NODE, request.to_slice, node_id, endpoint_id)
+        else
+          list_id = parse_required_u16(args[0], "list-id")
+          target_node_id = parse_u64(args[1]) || raise ArgumentError.new("invalid target-node-id: #{args[1]}")
+          request = Datastore::RemoveACLFromNodeRequest.new(list_id, target_node_id)
+          DatastoreInvocation.new(Datastore::CMD_REMOVE_ACL_FROM_NODE, request.to_slice, node_id, endpoint_id)
+        end
+      end
+
+      private def parse_acl_auth_mode(value : String) : Datastore::DatastoreAccessControlEntryAuthModeEnum
+        case value.downcase
+        when "pase"  then Datastore::DatastoreAccessControlEntryAuthModeEnum::PASE
+        when "case"  then Datastore::DatastoreAccessControlEntryAuthModeEnum::CASE
+        when "group" then Datastore::DatastoreAccessControlEntryAuthModeEnum::Group
+        else              raise ArgumentError.new("invalid auth-mode: #{value}")
+        end
+      end
+
+      private def parse_acl_subjects(value : String) : Array(UInt64)?
+        return if value == "null"
+        return [] of UInt64 if value == "[]"
+        value.split(',').map do |subject|
+          parse_u64(subject) || raise ArgumentError.new("invalid ACL subject: #{subject}")
+        end
+      end
+
+      private def parse_acl_targets(value : String) : Array(Datastore::DatastoreAccessControlTargetStruct)?
+        return if value == "null"
+        return [] of Datastore::DatastoreAccessControlTargetStruct if value == "[]"
+        value.split(';').map do |target|
+          fields = target.split(':')
+          unless fields.size == 3
+            raise ArgumentError.new("ACL target requires cluster:endpoint:device-type")
+          end
+          cluster_id = parse_nullable_u32(fields[0], "ACL target cluster")
+          target_endpoint_id = parse_nullable_u16(fields[1], "ACL target endpoint")
+          device_type_id = parse_nullable_u32(fields[2], "ACL target device-type")
+          unless cluster_id || target_endpoint_id || device_type_id
+            raise ArgumentError.new("ACL target requires a cluster, endpoint, or device type")
+          end
+          Datastore::DatastoreAccessControlTargetStruct.new(cluster_id, target_endpoint_id, device_type_id)
         end
       end
 
