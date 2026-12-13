@@ -576,7 +576,7 @@ module ChipTool
           raise Matter::CommissioningError.new("ICACCSRRequest refused (#{result.status_code})")
         end
         csr = result.icaccsr
-        raise Matter::ProtocolError.new("Missing ICACCSR") unless csr && !csr.empty?
+        raise Matter::ProtocolError.new("Missing ICACCSR") if csr.nil? || csr.empty?
         csr
       end
 

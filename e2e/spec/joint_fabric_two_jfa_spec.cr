@@ -1020,6 +1020,9 @@ describe "three provisioned Joint Fabric Administrators" do
         ["0xB102", MatterJointFabricAdministrator::Device::BOOTSTRAP_JFA_ENDPOINT_ID.to_s], IO::Memory.new)
     end
     csr_error.status.should eq(Matter::InteractionModel::StatusCode::FailsafeRequired)
+    # The CLI establishes its own CASE session, superseding B's inspection session.
+    joiner_session = Matter::Controller::Pairing::CasePairing.new.pair(joiner_client, joiner_peer,
+      joiner_bootstrap.fabric, peer_node_id: 0xB102_u64, timeout: E2E::COMMAND_TIMEOUT)
 
     if ENV["MATTER_E2E_SDK16_MIGRATION"]? == "1"
       # Migrate a pinned SDK v1.6 ordinary device while A and B still have
