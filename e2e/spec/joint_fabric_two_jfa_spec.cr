@@ -17,6 +17,7 @@ ROLLBACK_ANCHOR_NODE_ID      = 0xA202_u64
 SDK_MIGRATION_OLD_NODE_ID    = 0xB202_u64
 SDK_MIGRATION_ANCHOR_NODE_ID = 0xA203_u64
 SDK_ROLLBACK_ANCHOR_NODE_ID  = 0xA204_u64
+SDK_PRE_ACK_ANCHOR_NODE_ID   = 0xA205_u64
 
 # The joining Administrator's original fabric has an ICAC, so its VVS signer
 # must be provisioned out of band rather than carried as a VVSC in NOCStruct.
@@ -1440,6 +1441,87 @@ describe "three provisioned Joint Fabric Administrators" do
       sdk_fail_safe_max.should be > 0_u16
       sdk_recovery_interval = (sdk_fail_safe_max.to_i64 +
                                Matter::Controller::Commissioning::Commissioner::FAIL_SAFE_RECOVERY_GRACE_SECONDS).seconds
+      # The SDK acknowledged completion, but B stopped before its migration
+      # journal recorded that fact. Use a separate identity for this rollback.
+      sdk_add_noc_path = File.join(E2E::LOG_DIR,
+        "official-jf-migration-target-#{ENV.fetch("MATTER_E2E_RUN_ID", "manual")}.completion_reply_loss.add_noc")
+      File.delete?(sdk_add_noc_path)
+      pre_ack_command = ->(operation : String) {
+        jfa_command("matter_joint_fabric_joiner",
+          MatterJointFabricAdministrator::Device::CommandRequest.new(operation, SDK_MIGRATION_OLD_NODE_ID,
+            fabric_id: anchor_bootstrap.fabric.fabric_id,
+            root_public_key: anchor_bootstrap.fabric.root_public_key,
+            anchor_node_id: SDK_PRE_ACK_ANCHOR_NODE_ID,
+            nonce: Random::Secure.hex(8),
+            peer_address: sdk_address, peer_port: E2E::DEVICE_PORT,
+            interrupt_after_migration_complete_before_ack: operation == "migrate-device"),
+          timeout: sdk_recovery_interval + E2E::COMMAND_TIMEOUT)
+      }
+      pre_ack_interrupted = pre_ack_command.call("migrate-device")
+      pre_ack_interrupted.status.should eq("error")
+      pre_ack_interrupted.error.to_s.should contain("Injected interruption after device CommissioningComplete")
+      File.read(sdk_add_noc_path).should eq("1")
+      joiner.restart!
+      sdk_restart_count = File.read(sdk_log_path).scan(/=== sdk restart ===/).size
+      File.write(sdk_restart_marker, "")
+      sdk_restart_deadline = Time.instant + E2E::RESTART_TIMEOUT
+      until File.read(sdk_log_path).scan(/=== sdk restart ===/).size > sdk_restart_count
+        raise Matter::TimeoutError.new("SDK device did not restart before acknowledgement recovery") if Time.instant >= sdk_restart_deadline
+        sleep E2E::LOG_POLL
+      end
+      sleep E2E::RESTART_SETTLE
+      joiner_session = Matter::Controller::Pairing::CasePairing.new.pair(joiner_client,
+        joiner_peer, joiner_bootstrap.fabric,
+        peer_node_id: 0xB102_u64, timeout: E2E::COMMAND_TIMEOUT)
+      pre_ack_command.call("inspect-device-migration-stage").inspected_migration_stage.should eq(
+        Matter::Controller::JointFabricDeviceMigration::Stage::CommissioningAnchor.value)
+      pre_ack_command.call("inspect-controller-migration-node").inspected_controller_migration_node_present.should be_false
+      jfa_node_list(anchor_im, anchor_session, anchor_peer,
+        MatterJointFabricAdministrator::Device::ANCHOR_JFA_ENDPOINT_ID).any? do |entry|
+        entry.node_id == SDK_PRE_ACK_ANCHOR_NODE_ID
+      end.should be_true
+      jfa_node_list(joiner_im, joiner_session, joiner_peer,
+        MatterJointFabricAdministrator::Device::BOOTSTRAP_JFA_ENDPOINT_ID).any? do |entry|
+        entry.node_id == SDK_MIGRATION_OLD_NODE_ID && entry.commissioning_status_entry.state.committed?
+      end.should be_true
+      Matter::Controller::Pairing::CasePairing.new.pair(anchor_client,
+        sdk_peer, anchor_bootstrap.fabric,
+        peer_node_id: SDK_PRE_ACK_ANCHOR_NODE_ID, timeout: E2E::COMMAND_TIMEOUT)
+      pre_ack_fabrics = ->(client : Matter::Controller::Client) {
+        session = Matter::Controller::Pairing::CasePairing.new.pair(client,
+          sdk_peer, joiner_bootstrap.fabric,
+          peer_node_id: SDK_MIGRATION_OLD_NODE_ID, timeout: E2E::COMMAND_TIMEOUT)
+        report = joiner_im.read_attribute(session: session, peer: sdk_peer,
+          endpoint_id: Matter::Node::ROOT_ENDPOINT_ID,
+          cluster_id: Matter::Cluster::OperationalCredentials::CLUSTER_ID,
+          attribute_id: Matter::Cluster::OperationalCredentials::ATTR_FABRICS,
+          fabric_filtered: false)
+        data = report.attribute_reports.as(Array(Matter::InteractionModel::AttributeReportIB))
+          .first.attribute_data.as(Matter::InteractionModel::AttributeDataIB).data.as(TLV::Any)
+        Array(Matter::Cluster::OperationalCredentials::Tlv::FabricDescriptor).from_tlv(data.to_slice)
+          .map { |fabric| {fabric.fabric_id, fabric.root_public_key, fabric.node_id} }
+      }
+      pre_ack_b = {joiner_bootstrap.fabric.fabric_id, joiner_bootstrap.fabric.root_public_key, SDK_MIGRATION_OLD_NODE_ID}
+      pre_ack_a = {anchor_bootstrap.fabric.fabric_id, anchor_bootstrap.fabric.root_public_key, SDK_PRE_ACK_ANCHOR_NODE_ID}
+      pre_ack_fabrics.call(joiner_client).sort_by(&.[2]).should eq([pre_ack_a, pre_ack_b].sort_by(&.[2]))
+      pre_ack_started = Time.instant
+      pre_ack_recovered = pre_ack_command.call("reconcile-device-migration")
+      pre_ack_recovered.status.should eq("ok"), pre_ack_recovered.error.to_s
+      (Time.instant - pre_ack_started).should be >= sdk_recovery_interval
+      pre_ack_command.call("inspect-device-migration-stage").inspected_migration_stage.should eq(
+        Matter::Controller::JointFabricDeviceMigration::Stage::AnchorCommissioned.value)
+      pre_ack_command.call("inspect-controller-migration-node").inspected_controller_migration_node_present.should be_true
+      File.read(sdk_add_noc_path).should eq("1")
+      pre_ack_rolled_back = pre_ack_command.call("rollback-device-migration")
+      pre_ack_rolled_back.status.should eq("ok"), pre_ack_rolled_back.error.to_s
+      pre_ack_command.call("inspect-device-migration-stage").inspected_migration_stage.should eq(
+        Matter::Controller::JointFabricDeviceMigration::Stage::RolledBack.value)
+      pre_ack_command.call("inspect-controller-migration-node").inspected_controller_migration_node_present.should be_false
+      jfa_node_list(anchor_im, anchor_session, anchor_peer,
+        MatterJointFabricAdministrator::Device::ANCHOR_JFA_ENDPOINT_ID)
+        .any?(&.node_id.==(SDK_PRE_ACK_ANCHOR_NODE_ID)).should be_false
+      pre_ack_fabrics.call(joiner_client).should eq([pre_ack_b])
+
       # Lose B after it saves the SDK device's cumulative fail-safe deadline,
       # before AddNOC. A restart must retain the bound and cannot infer that
       # A's fabric was installed without authenticated device evidence.
