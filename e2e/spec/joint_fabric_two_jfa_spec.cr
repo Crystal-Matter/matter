@@ -1487,8 +1487,8 @@ describe "three provisioned Joint Fabric Administrators" do
       Matter::Controller::Pairing::CasePairing.new.pair(anchor_client,
         sdk_peer, anchor_bootstrap.fabric,
         peer_node_id: SDK_PRE_ACK_ANCHOR_NODE_ID, timeout: E2E::COMMAND_TIMEOUT)
-      pre_ack_fabrics = -> {
-        session = Matter::Controller::Pairing::CasePairing.new.pair(joiner_client,
+      pre_ack_fabrics = ->(client : Matter::Controller::Client) {
+        session = Matter::Controller::Pairing::CasePairing.new.pair(client,
           sdk_peer, joiner_bootstrap.fabric,
           peer_node_id: SDK_MIGRATION_OLD_NODE_ID, timeout: E2E::COMMAND_TIMEOUT)
         report = joiner_im.read_attribute(session: session, peer: sdk_peer,
@@ -1503,7 +1503,7 @@ describe "three provisioned Joint Fabric Administrators" do
       }
       pre_ack_b = {joiner_bootstrap.fabric.fabric_id, joiner_bootstrap.fabric.root_public_key, SDK_MIGRATION_OLD_NODE_ID}
       pre_ack_a = {anchor_bootstrap.fabric.fabric_id, anchor_bootstrap.fabric.root_public_key, SDK_PRE_ACK_ANCHOR_NODE_ID}
-      pre_ack_fabrics.call.sort_by(&.[2]).should eq([pre_ack_a, pre_ack_b].sort_by(&.[2]))
+      pre_ack_fabrics.call(joiner_client).sort_by(&.[2]).should eq([pre_ack_a, pre_ack_b].sort_by(&.[2]))
       pre_ack_started = Time.instant
       pre_ack_recovered = pre_ack_command.call("reconcile-device-migration")
       pre_ack_recovered.status.should eq("ok"), pre_ack_recovered.error.to_s
@@ -1520,7 +1520,7 @@ describe "three provisioned Joint Fabric Administrators" do
       jfa_node_list(anchor_im, anchor_session, anchor_peer,
         MatterJointFabricAdministrator::Device::ANCHOR_JFA_ENDPOINT_ID)
         .any?(&.node_id.==(SDK_PRE_ACK_ANCHOR_NODE_ID)).should be_false
-      pre_ack_fabrics.call.should eq([pre_ack_b])
+      pre_ack_fabrics.call(joiner_client).should eq([pre_ack_b])
 
       # Lose B after it saves the SDK device's cumulative fail-safe deadline,
       # before AddNOC. A restart must retain the bound and cannot infer that
