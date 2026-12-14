@@ -15,6 +15,9 @@ module ChipTool
         Registry.register("jointfabricadministrator", "read", "Read AdministratorFabricIndex") do |ctx, args|
           read_administrator(ctx, args)
         end
+        Registry.register("jointfabricadministrator", "icaccsr-request", "Request an intermediate CA CSR") do |ctx, args|
+          run_icaccsr_request(ctx, args)
+        end
         Registry.register("jointfabricdatastore", "read", "Read AnchorRootCA, AnchorNodeID, AnchorVendorID, FriendlyName, Status, AdminList, NodeList, GroupList, GroupKeySetList, NodeKeySetList, NodeACLList, EndpointGroupIDList, EndpointBindingList, or NodeEndpointList") do |ctx, args|
           read_datastore(ctx, args)
         end
@@ -539,34 +542,78 @@ module ChipTool
         icac
       end
 
+      def run_icaccsr_request(ctx : Context, args : Array(String), output : IO = STDOUT) : Int32
+        unless args.size == 2
+          STDERR.puts "Usage: jointfabricadministrator icaccsr-request <node-id> <endpoint-id>"
+          return 2
+        end
+        node_id = parse_u64(args[0]) || raise ArgumentError.new("invalid node-id: #{args[0]}")
+        endpoint_id = parse_required_u16(args[1], "endpoint-id")
+        response = invoke_joint_fabric(ctx, node_id, endpoint_id, Administrator::CLUSTER_ID,
+          Administrator::CMD_ICACCSR_REQUEST, Bytes.empty)
+        output.puts "ICACCSR: #{decode_icaccsr(response, endpoint_id).hexstring}"
+        0
+      end
+
+      def decode_icaccsr(response : Matter::InteractionModel::InvokeResponseMessage, endpoint_id : UInt16) : Bytes
+        entry = Matter::Controller::ImClient.single_invoke_response!(response, "ICACCSRRequest")
+        if status = entry.command_status.try(&.status)
+          unless status.status == Matter::InteractionModel::StatusCode::Success.value
+            raise Matter::ClusterError.from_wire("ICACCSRRequest failed (status=#{status.status})",
+              status.status, status.cluster_status)
+          end
+          raise Matter::ProtocolError.new("ICACCSRRequest returned success without command data")
+        end
+        data = entry.command_data || raise Matter::ProtocolError.new("Missing ICACCSRResponse")
+        path = data.command_path
+        unless path.endpoint == endpoint_id && path.cluster == Administrator::CLUSTER_ID &&
+               path.command == Administrator::CMD_ICACCSR_REQUEST_RESPONSE
+          raise Matter::ProtocolError.new("Unexpected ICACCSRResponse path #{path}")
+        end
+        fields = data.command_fields || raise Matter::ProtocolError.new("Missing ICACCSRResponse fields")
+        result = Administrator::ICACCSRResponse.from_slice(fields.to_slice)
+        unless result.status_code.ok?
+          raise Matter::CommissioningError.new("ICACCSRRequest refused (#{result.status_code})")
+        end
+        csr = result.icaccsr
+        raise Matter::ProtocolError.new("Missing ICACCSR") if csr.nil? || csr.empty?
+        csr
+      end
+
       private def invoke_datastore(ctx : Context, invocation : DatastoreInvocation, action : String) : Nil
+        response = invoke_joint_fabric(ctx, invocation.node_id, invocation.endpoint_id, Datastore::CLUSTER_ID,
+          invocation.command_id, invocation.fields)
+        entry = Matter::Controller::ImClient.single_invoke_response!(response, action)
+        status = entry.command_status.try(&.status) ||
+                 raise Matter::ProtocolError.new("#{action} omitted command status")
+        unless status.status == Matter::InteractionModel::StatusCode::Success.value
+          raise Matter::ClusterError.from_wire("#{action} failed (status=#{status.status})",
+            status.status, status.cluster_status)
+        end
+      end
+
+      private def invoke_joint_fabric(ctx : Context, node_id : UInt64, endpoint_id : UInt16,
+                                      cluster_id : UInt32, command_id : UInt32, fields : Bytes) : Matter::InteractionModel::InvokeResponseMessage
         store = ctx.state_store
         state = store.load
         fabric = state.fabric || raise Matter::CommissioningError.new("No controller fabric found; run `pairing code ...` first")
-        peer = Matter::Controller::OperationalPeerResolver.new.resolve(state, fabric, invocation.node_id, ctx.timeout)
+        peer = Matter::Controller::OperationalPeerResolver.new.resolve(state, fabric, node_id, ctx.timeout)
 
         borrowed_controller = ctx.client
         controller = borrowed_controller || Matter::Controller::Client.new(
           counter_lease: store.counter_lease(state.commissioner_node_id))
         begin
           session = ctx.case_pairing.pair(controller, peer, fabric,
-            peer_node_id: invocation.node_id, timeout: ctx.timeout)
+            peer_node_id: node_id, timeout: ctx.timeout)
           store.update do |current|
-            current.record_node(fabric.fabric_id, Matter::Controller::NodeInfo.new(invocation.node_id,
+            current.record_node(fabric.fabric_id, Matter::Controller::NodeInfo.new(node_id,
               Matter::Controller::OperationalPeerResolver.address_hint(peer), peer.port),
               fabric.root_public_key, fabric.controller_node_id)
           end
-          response = Matter::Controller::ImClient.new(controller, ctx.timeout).invoke(
-            session: session, peer: peer, endpoint_id: invocation.endpoint_id,
-            cluster_id: Datastore::CLUSTER_ID, command_id: invocation.command_id,
-            fields: invocation.fields)
-          entry = Matter::Controller::ImClient.single_invoke_response!(response, action)
-          status = entry.command_status.try(&.status) ||
-                   raise Matter::ProtocolError.new("#{action} omitted command status")
-          unless status.status == Matter::InteractionModel::StatusCode::Success.value
-            raise Matter::ClusterError.from_wire("#{action} failed (status=#{status.status})",
-              status.status, status.cluster_status)
-          end
+          Matter::Controller::ImClient.new(controller, ctx.timeout).invoke(
+            session: session, peer: peer, endpoint_id: endpoint_id,
+            cluster_id: cluster_id, command_id: command_id,
+            fields: fields)
         ensure
           controller.close unless borrowed_controller
         end

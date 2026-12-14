@@ -77,6 +77,7 @@ Datastore access can also inspect the Anchor node and Datastore status:
 
 ```bash
 ./bin/chip-tool-crystal jointfabricadministrator read administrator-fabric-index 0xA101 1
+./bin/chip-tool-crystal jointfabricadministrator icaccsr-request 0xB102 2
 ./bin/chip-tool-crystal jointfabricdatastore read anchor-root-ca 0xA101 1
 ./bin/chip-tool-crystal jointfabricdatastore read anchor-node-id 0xA101 1
 ./bin/chip-tool-crystal jointfabricdatastore read anchor-vendor-id 0xA101 1
@@ -112,6 +113,10 @@ Datastore access can also inspect the Anchor node and Datastore status:
 ./bin/chip-tool-crystal jointfabricdatastore add-acl-to-node 0xB101 view case 0xB102 '0x0006:2:null' 0xA101 1
 ./bin/chip-tool-crystal jointfabricdatastore remove-acl-from-node 12 0xB101 0xA101 1
 ```
+
+Use `icaccsr-request` on the joining administrator with Administer access over
+CASE and an armed fail-safe. It prints the public CSR in hex. The caller remains
+responsible for trust and consent checks, certificate signing and installation.
 
 These commands use the selected controller fabric and its CASE credentials.
 Use `--storage-directory` and, when the store has several fabrics, `--fabric-id`
