@@ -1050,7 +1050,10 @@ proofs ([DCL client guidance](https://github.com/zigbee-alliance/distributed-com
    `CrossSigned` save; it checks the copied Administrator entries, authenticated
    C commit witness, and C's new-fabric NOC across those restarts. It also covers A removal,
    B restart after lost RemoveFabric, RemoveAdmin, Anchor rotation, and
-   participant rotation acknowledgements, and B/C registration. A completed
+   participant rotation acknowledgements, and B/C registration. After B
+   restarts at `FabricRemoved` and `DatastoreRemoved`, the scenario checks that
+   duplicate reconciliation fails, only A leaves the AdminList at RemoveAdmin,
+   and the Administrator CAT version stays unchanged until rotation. A completed
    removal retry must match the outgoing node, Anchor node, fabric ID and
    root public key. The scenario restarts B before retrying and checks that
    B and C retain their credentials, AdminList entries and CAT version. Recovery of
