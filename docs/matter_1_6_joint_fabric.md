@@ -1037,9 +1037,12 @@ proofs ([DCL client guidance](https://github.com/zigbee-alliance/distributed-com
    the separate matter.js device test covers the live VVS certificate path.
 2. Exercise interruption at each remaining Anchor transfer and administrator
    removal journal transition. The Docker three-administrator scenario covers
-   A-to-B transfer with B restarts after durable Datastore copy and participant
-   credential rotation, and after B's own promotion commits before its journal
-   advances. Promotion reconciliation compares the committed B NOC and exact
+   A-to-B transfer with B restarts after reconciliation of both the request
+   and completion acknowledgements. B rejects duplicate reconciliation,
+   retains the saved `Requested` or `Transferred` stage, and resumes copying
+   or participant follow-up respectively. B also restarts after durable
+   Datastore copy and participant credential rotation, and after B's own
+   promotion commits before its journal advances. Promotion reconciliation compares the committed B NOC and exact
    CAT versions with raw durable Datastore, fabric bindings, endpoint ownership,
    and explicit role records while A remains frozen over CASE. Partial promotion
    stays blocked so B's UpdateNOC is never replayed. The test also restarts
