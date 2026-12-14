@@ -2918,20 +2918,15 @@ module MatterJointFabricAdministrator
                 else
                   Matter::Controller::AdministratorRemoval::Journal.new(outgoing_node_id)
                 end
+      journal.validate_retry!(outgoing_node_id, own_fabric.fabric_id, own_fabric.root_public_key, own_fabric.node_id)
       return if journal.stage.completed?
-      if journal.stage.ready? && journal.fabric_id.nil? &&
-         journal.root_public_key.nil? && journal.anchor_node_id.nil?
+      if journal.awaiting_binding?
         journal.fabric_id = own_fabric.fabric_id
         journal.root_public_key = own_fabric.root_public_key
         journal.anchor_node_id = own_fabric.node_id
         journal.anchor_pre_rotation_noc = own_fabric.operational_cert.dup
         persistence.write_app_document(document_name, journal.to_document)
         persistence.flush
-      end
-      unless journal.fabric_id == own_fabric.fabric_id &&
-             journal.root_public_key == own_fabric.root_public_key &&
-             journal.anchor_node_id == own_fabric.node_id
-        raise Matter::AuthenticationError.new("Removal journal belongs to another Anchor fabric")
       end
       if journal.stage.ready?
         if old_noc = journal.anchor_pre_rotation_noc

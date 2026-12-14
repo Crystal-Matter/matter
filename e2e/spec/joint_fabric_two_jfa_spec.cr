@@ -4951,10 +4951,26 @@ describe "three provisioned Joint Fabric Administrators" do
     administrator_group = Array(Matter::Cluster::JointFabricDatastore::DatastoreGroupInformationEntryStruct)
       .from_tlv(final_group_data.to_slice).find!(&.group_cat.==(0xFFFF_u16))
     administrator_group.group_cat_version.should eq(before_removal_cat_version + 1_u16)
-    # Retrying after a completed journal is idempotent and cannot rotate CATs again.
+    # A caller retry after B restarts must use the durable completion record.
+    joiner.restart!
+    joiner_client.close
+    joiner_client = Matter::Controller::Client.new(
+      counter_lease: joiner_store.counter_lease(joiner_bootstrap.fabric.controller_node_id))
+    restored_removal = jfa_command("matter_joint_fabric_joiner",
+      MatterJointFabricAdministrator::Device::CommandRequest.new("inspect-removal-stage", 0xA102_u64))
+    restored_removal.inspected_removal_stage.should eq(Matter::Controller::AdministratorRemoval::Stage::Completed.value)
+    restored_removal.inspected_removal_rotated_nodes.should eq([0xA104_u64])
     repeated = jfa_command("matter_joint_fabric_joiner",
       MatterJointFabricAdministrator::Device::CommandRequest.new("remove-administrator", 0xA102_u64))
     repeated.status.should eq("ok"), repeated.error.to_s
+    b_after_retry = administrator_noc(joiner_client, joiner_peer, joiner_bootstrap.fabric, 0xB102_u64)
+    b_after_retry.noc.should eq(b_after_completion.noc)
+    b_after_retry.icac.should eq(b_after_completion.icac)
+    c_after_retry = administrator_noc(joiner_client, third_peer, joiner_bootstrap.fabric, 0xA104_u64)
+    c_after_retry.noc.should eq(c_after_completion.noc)
+    c_after_retry.icac.should eq(c_after_completion.icac)
+    administrator_datastore_snapshot(joiner_client, joiner_peer,
+      joiner_bootstrap.fabric, 0xB102_u64).should eq(datastore_before_completion)
   ensure
     if previous_ssl_cert_file
       ENV["SSL_CERT_FILE"] = previous_ssl_cert_file

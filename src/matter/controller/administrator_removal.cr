@@ -58,6 +58,21 @@ module Matter
                        @participant_recovery_lease_id : String? = nil)
         end
 
+        def awaiting_binding? : Bool
+          @stage.ready? && @fabric_id.nil? && @root_public_key.nil? && @anchor_node_id.nil?
+        end
+
+        def validate_retry!(outgoing_node_id : UInt64, fabric_id : UInt64, root_public_key : Bytes,
+                            anchor_node_id : UInt64) : Nil
+          unless @outgoing_node_id == outgoing_node_id
+            raise Matter::AuthenticationError.new("Removal journal belongs to another outgoing Administrator")
+          end
+          return if awaiting_binding?
+          unless @fabric_id == fabric_id && @root_public_key == root_public_key && @anchor_node_id == anchor_node_id
+            raise Matter::AuthenticationError.new("Removal journal belongs to another Anchor fabric")
+          end
+        end
+
         # A save callback may fail after touching its input. Every mutable
         # field must be detached before a proposed transition is passed to it.
         def detached_copy : Journal
