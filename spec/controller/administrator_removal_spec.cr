@@ -89,6 +89,30 @@ private class FakeAdministratorRemovalPort < Matter::Controller::AdministratorRe
   end
 end
 
+describe Matter::Controller::AdministratorRemoval::Journal do
+  it "accepts a completed retry only for the original outgoing node and Anchor fabric" do
+    journal = Matter::Controller::AdministratorRemoval::Journal.new(0x300_u64, RemovalStage::Completed,
+      fabric_id: 1_u64, root_public_key: Bytes[1], anchor_node_id: 0x100_u64)
+    restored = Matter::Controller::AdministratorRemoval::Journal.from_document(journal.to_document)
+    restored.validate_retry!(0x300_u64, 1_u64, Bytes[1], 0x100_u64)
+    expect_raises(Matter::AuthenticationError) { restored.validate_retry!(0x301_u64, 1_u64, Bytes[1], 0x100_u64) }
+    expect_raises(Matter::AuthenticationError) { restored.validate_retry!(0x300_u64, 2_u64, Bytes[1], 0x100_u64) }
+    expect_raises(Matter::AuthenticationError) { restored.validate_retry!(0x300_u64, 1_u64, Bytes[2], 0x100_u64) }
+    expect_raises(Matter::AuthenticationError) { restored.validate_retry!(0x300_u64, 1_u64, Bytes[1], 0x101_u64) }
+  end
+
+  it "allows initial binding only for a fully unbound Ready journal" do
+    journal = Matter::Controller::AdministratorRemoval::Journal.new(0x300_u64)
+    journal.validate_retry!(0x300_u64, 1_u64, Bytes[1], 0x100_u64)
+    expect_raises(Matter::AuthenticationError) { journal.validate_retry!(0x301_u64, 1_u64, Bytes[1], 0x100_u64) }
+    journal.stage = RemovalStage::Completed
+    expect_raises(Matter::AuthenticationError) { journal.validate_retry!(0x300_u64, 1_u64, Bytes[1], 0x100_u64) }
+    journal.stage = RemovalStage::Ready
+    journal.fabric_id = 1_u64
+    expect_raises(Matter::AuthenticationError) { journal.validate_retry!(0x300_u64, 1_u64, Bytes[1], 0x100_u64) }
+  end
+end
+
 describe Matter::Controller::AdministratorRemoval::Workflow do
   it "keeps a failed post-RemoveFabric journal write uncertain before any next command" do
     datastore = removal_datastore
