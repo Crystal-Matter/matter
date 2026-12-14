@@ -135,6 +135,18 @@ private def administrator_datastore_snapshot(client : Matter::Controller::Client
   {admin_entries: entries, cat_version: version}
 end
 
+private def assert_reconciled_transfer(command : String, nonce : String, expected_stage : Matter::Controller::AnchorTransfer::Stage,
+                                       expected_error : String)
+  retry_result = jfa_command("matter_joint_fabric_joiner",
+    MatterJointFabricAdministrator::Device::CommandRequest.new(command, 0xA102_u64, nonce: nonce))
+  retry_result.status.should eq("error")
+  retry_result.error.to_s.should contain(expected_error)
+  persisted = jfa_command("matter_joint_fabric_joiner",
+    MatterJointFabricAdministrator::Device::CommandRequest.new("inspect-transfer-stage", 0xA102_u64))
+  persisted.status.should eq("ok"), persisted.error.to_s
+  persisted.inspected_transfer_stage.should eq(expected_stage.value)
+end
+
 private def administrator_noc(client : Matter::Controller::Client,
                               peer : Socket::IPAddress,
                               fabric : Matter::Controller::FabricInfo,
@@ -3843,6 +3855,9 @@ describe "three provisioned Joint Fabric Administrators" do
       MatterJointFabricAdministrator::Device::CommandRequest.new("reconcile-transfer-requested", 0xA102_u64,
         nonce: request_nonce))
     accepted_witness.status.should eq("ok"), accepted_witness.error.to_s
+    joiner.restart!
+    assert_reconciled_transfer("reconcile-transfer-requested", request_nonce,
+      Matter::Controller::AnchorTransfer::Stage::Requested, "not awaiting requester reconciliation")
 
     # B commits its copied Datastore, but crashes before saving Copied in the
     # transfer journal. Recovery must prove that exact copy before proceeding.
@@ -4135,6 +4150,9 @@ describe "three provisioned Joint Fabric Administrators" do
     transferred_stage = jfa_command("matter_joint_fabric_joiner",
       MatterJointFabricAdministrator::Device::CommandRequest.new("inspect-transfer-stage", 0xA102_u64))
     transferred_stage.inspected_transfer_stage.should eq(Matter::Controller::AnchorTransfer::Stage::Transferred.value)
+    joiner.restart!
+    assert_reconciled_transfer("reconcile-transfer-complete", completion_nonce,
+      Matter::Controller::AnchorTransfer::Stage::Transferred, "not awaiting completion reconciliation")
     interrupted_follow_up = jfa_command("matter_joint_fabric_joiner",
       MatterJointFabricAdministrator::Device::CommandRequest.new("transfer-anchor", 0xA102_u64,
         interrupt_before_transfer_follow_up: true))
