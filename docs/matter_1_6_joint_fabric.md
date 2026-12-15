@@ -1053,7 +1053,11 @@ proofs ([DCL client guidance](https://github.com/zigbee-alliance/distributed-com
    participant rotation acknowledgements, and B/C registration. After B
    restarts at `FabricRemoved` and `DatastoreRemoved`, the scenario checks that
    duplicate reconciliation fails, only A leaves the AdminList at RemoveAdmin,
-   and the Administrator CAT version stays unchanged until rotation. A completed
+   and the Administrator CAT version stays unchanged until rotation.
+   At `AnchorRotated`, B restarts before C rotates. The test checks that
+   B retains its new credential, C still has its original credential, and
+   the AdminList and incremented CAT version survive. It checks B’s credential
+   again after C rotates. A completed
    removal retry must match the outgoing node, Anchor node, fabric ID and
    root public key. The scenario restarts B before retrying and checks that
    B and C retain their credentials, AdminList entries and CAT version. Recovery of
