@@ -4769,17 +4769,37 @@ describe "three provisioned Joint Fabric Administrators" do
       MatterJointFabricAdministrator::Device::CommandRequest.new("remove-administrator", 0xA102_u64))
     anchor_rotation_retry.status.should eq("error")
     anchor_rotation_retry.error.to_s.should contain("needs reconciliation")
-    anchor_rotation_nonce = Random::Secure.hex(32)
-    reconciled_anchor_rotation = jfa_command("matter_joint_fabric_joiner",
-      MatterJointFabricAdministrator::Device::CommandRequest.new("reconcile-anchor-rotated", 0xA102_u64,
-        nonce: anchor_rotation_nonce))
+    anchor_reconciliation = MatterJointFabricAdministrator::Device::CommandRequest.new("reconcile-anchor-rotated",
+      0xA102_u64, nonce: Random::Secure.hex(32))
+    reconciled_anchor_rotation = jfa_command("matter_joint_fabric_joiner", anchor_reconciliation)
     reconciled_anchor_rotation.status.should eq("ok"), reconciled_anchor_rotation.error.to_s
+
+    # B has committed its new credential but has not started C's rotation.
+    b_rotated = administrator_noc(joiner_client, joiner_peer, joiner_bootstrap.fabric, 0xB102_u64)
+    b_rotated.noc.should_not eq(promoted_noc_after_transfer.noc)
+    c_before_removal_rotation = administrator_noc(joiner_client, third_peer,
+      joiner_bootstrap.fabric, 0xA104_u64)
+    after_anchor_rotation = administrator_datastore_snapshot(joiner_client, joiner_peer,
+      joiner_bootstrap.fabric, 0xB102_u64)
+    after_anchor_rotation[:cat_version].should eq(before_removal_cat_version + 1_u16)
+    joiner.restart!
+    joiner_client.close
+    joiner_client = Matter::Controller::Client.new(
+      counter_lease: joiner_store.counter_lease(joiner_bootstrap.fabric.controller_node_id))
+    assert_reconciled_removal(anchor_reconciliation, Matter::Controller::AdministratorRemoval::Stage::AnchorRotated,
+      "not awaiting this rotation")
+    b_restored = administrator_noc(joiner_client, joiner_peer, joiner_bootstrap.fabric, 0xB102_u64)
+    b_restored.noc.should eq(b_rotated.noc)
+    b_restored.icac.should eq(b_rotated.icac)
+    c_unrotated = administrator_noc(joiner_client, third_peer, joiner_bootstrap.fabric, 0xA104_u64)
+    c_unrotated.noc.should eq(c_before_removal_rotation.noc)
+    c_unrotated.icac.should eq(c_before_removal_rotation.icac)
+    administrator_datastore_snapshot(joiner_client, joiner_peer,
+      joiner_bootstrap.fabric, 0xB102_u64).should eq(after_anchor_rotation)
 
     # B persists C as the active rotation target, but crashes before C's
     # UpdateNOC. A signed old-NOC read alone cannot establish no effect while
     # C may still hold a provisional credential under its fail-safe.
-    c_before_removal_rotation = administrator_noc(joiner_client, third_peer,
-      joiner_bootstrap.fabric, 0xA104_u64)
     interrupted_before_participant_noc = jfa_command("matter_joint_fabric_joiner",
       MatterJointFabricAdministrator::Device::CommandRequest.new("remove-administrator", 0xA102_u64,
         interrupt_before_participant_noc: true))
@@ -4916,8 +4936,11 @@ describe "three provisioned Joint Fabric Administrators" do
     reconciled_removal_stage.inspected_removal_rotated_nodes.should eq([0xA104_u64])
     b_before_completion = administrator_noc(joiner_client, joiner_peer,
       joiner_bootstrap.fabric, 0xB102_u64)
+    b_before_completion.noc.should eq(b_rotated.noc)
+    b_before_completion.icac.should eq(b_rotated.icac)
     c_before_completion = administrator_noc(joiner_client, third_peer,
       joiner_bootstrap.fabric, 0xA104_u64)
+    c_before_completion.noc.should_not eq(c_before_removal_rotation.noc)
     datastore_before_completion = administrator_datastore_snapshot(joiner_client, joiner_peer,
       joiner_bootstrap.fabric, 0xB102_u64)
     datastore_before_completion[:cat_version].should eq(before_removal_cat_version + 1_u16)
