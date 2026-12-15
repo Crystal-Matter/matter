@@ -1535,18 +1535,35 @@ describe "three provisioned Joint Fabric Administrators" do
       pre_ack_recovered = pre_ack_command.call("reconcile-device-migration")
       pre_ack_recovered.status.should eq("ok"), pre_ack_recovered.error.to_s
       (Time.instant - pre_ack_started).should be >= sdk_recovery_interval
+      # Recover the committed identity from disk before asking B to roll it back.
+      joiner.restart!
+      pre_ack_fabrics.call(joiner_client).sort_by(&.[2]).should eq([pre_ack_a, pre_ack_b].sort_by(&.[2]))
       pre_ack_command.call("inspect-device-migration-stage").inspected_migration_stage.should eq(
         Matter::Controller::JointFabricDeviceMigration::Stage::AnchorCommissioned.value)
       pre_ack_command.call("inspect-controller-migration-node").inspected_controller_migration_node_present.should be_true
       File.read(sdk_add_noc_path).should eq("1")
       pre_ack_rolled_back = pre_ack_command.call("rollback-device-migration")
       pre_ack_rolled_back.status.should eq("ok"), pre_ack_rolled_back.error.to_s
+      # A repeated migration for the same identity must not reinstall A's fabric.
+      joiner.restart!
+      pre_ack_command.call("inspect-device-migration-stage").inspected_migration_stage.should eq(
+        Matter::Controller::JointFabricDeviceMigration::Stage::RolledBack.value)
+      pre_ack_retry = pre_ack_command.call("migrate-device")
+      pre_ack_retry.status.should eq("ok"), pre_ack_retry.error.to_s
+      File.read(sdk_add_noc_path).should eq("1")
       pre_ack_command.call("inspect-device-migration-stage").inspected_migration_stage.should eq(
         Matter::Controller::JointFabricDeviceMigration::Stage::RolledBack.value)
       pre_ack_command.call("inspect-controller-migration-node").inspected_controller_migration_node_present.should be_false
       jfa_node_list(anchor_im, anchor_session, anchor_peer,
         MatterJointFabricAdministrator::Device::ANCHOR_JFA_ENDPOINT_ID)
         .any?(&.node_id.==(SDK_PRE_ACK_ANCHOR_NODE_ID)).should be_false
+      joiner_session = Matter::Controller::Pairing::CasePairing.new.pair(joiner_client,
+        joiner_peer, joiner_bootstrap.fabric,
+        peer_node_id: 0xB102_u64, timeout: E2E::COMMAND_TIMEOUT)
+      jfa_node_list(joiner_im, joiner_session, joiner_peer,
+        MatterJointFabricAdministrator::Device::BOOTSTRAP_JFA_ENDPOINT_ID).any? do |entry|
+        entry.node_id == SDK_MIGRATION_OLD_NODE_ID && entry.commissioning_status_entry.state.committed?
+      end.should be_true
       pre_ack_fabrics.call(joiner_client).should eq([pre_ack_b])
 
       # Lose B after it saves the SDK device's cumulative fail-safe deadline,
