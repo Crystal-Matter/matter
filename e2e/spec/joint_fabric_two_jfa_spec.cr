@@ -135,6 +135,19 @@ private def administrator_datastore_snapshot(client : Matter::Controller::Client
   {admin_entries: entries, cat_version: version}
 end
 
+private def assert_reconciled_removal(request : MatterJointFabricAdministrator::Device::CommandRequest,
+                                      expected_stage : Matter::Controller::AdministratorRemoval::Stage,
+                                      expected_error : String)
+  duplicate = jfa_command("matter_joint_fabric_joiner", request)
+  duplicate.status.should eq("error")
+  duplicate.error.to_s.should contain(expected_error)
+  persisted = jfa_command("matter_joint_fabric_joiner",
+    MatterJointFabricAdministrator::Device::CommandRequest.new("inspect-removal-stage", request.node_id))
+  persisted.status.should eq("ok"), persisted.error.to_s
+  persisted.inspected_removal_stage.should eq(expected_stage.value)
+  persisted.inspected_removal_rotated_nodes.should eq([] of UInt64)
+end
+
 private def assert_reconciled_transfer(command : String, nonce : String, expected_stage : Matter::Controller::AnchorTransfer::Stage,
                                        expected_error : String)
   retry_result = jfa_command("matter_joint_fabric_joiner",
@@ -4609,20 +4622,23 @@ describe "three provisioned Joint Fabric Administrators" do
         joiner_bootstrap.fabric.fabric_id, joiner_bootstrap.fabric.root_public_key,
         proof_nonce))
     absent.fabric_present.should be_false
-    reconciled = jfa_command("matter_joint_fabric_joiner",
-      MatterJointFabricAdministrator::Device::CommandRequest.new("reconcile-fabric-removed", 0xA102_u64,
-        nonce: proof_nonce))
+    fabric_reconciliation = MatterJointFabricAdministrator::Device::CommandRequest.new("reconcile-fabric-removed",
+      0xA102_u64, nonce: proof_nonce)
+    reconciled = jfa_command("matter_joint_fabric_joiner", fabric_reconciliation)
     reconciled.status.should eq("ok"), reconciled.error.to_s
-    before_no_effect_im = Matter::Controller::ImClient.new(joiner_client, E2E::COMMAND_TIMEOUT)
-    before_no_effect_session = Matter::Controller::Pairing::CasePairing.new.pair(joiner_client, joiner_peer,
-      joiner_bootstrap.fabric, peer_node_id: 0xB102_u64, timeout: E2E::COMMAND_TIMEOUT)
-    before_no_effect_report = before_no_effect_im.read_attribute(session: before_no_effect_session, peer: joiner_peer,
-      endpoint_id: 1_u16, cluster_id: Matter::Cluster::JointFabricDatastore::CLUSTER_ID,
-      attribute_id: Matter::Cluster::JointFabricDatastore::ATTR_ADMIN_LIST)
-    before_no_effect_data = before_no_effect_report.attribute_reports.as(Array(Matter::InteractionModel::AttributeReportIB))
-      .first.attribute_data.as(Matter::InteractionModel::AttributeDataIB).data.as(TLV::Any)
-    outgoing_admin = Array(Matter::Cluster::JointFabricDatastore::DatastoreAdministratorInformationEntryStruct)
-      .from_tlv(before_no_effect_data.to_slice).find!(&.node_id.==(0xA102_u64))
+    joiner.restart!
+    joiner_client.close
+    joiner_client = Matter::Controller::Client.new(
+      counter_lease: joiner_store.counter_lease(joiner_bootstrap.fabric.controller_node_id))
+    assert_reconciled_removal(fabric_reconciliation, Matter::Controller::AdministratorRemoval::Stage::FabricRemoved,
+      "not awaiting fabric-removal reconciliation")
+    before_remove_admin = administrator_datastore_snapshot(joiner_client, joiner_peer,
+      joiner_bootstrap.fabric, 0xB102_u64)
+    before_remove_admin[:cat_version].should eq(before_removal_cat_version)
+    admins_before_removal = before_remove_admin[:admin_entries].map do |entry|
+      Matter::Cluster::JointFabricDatastore::DatastoreAdministratorInformationEntryStruct.from_slice(entry)
+    end
+    outgoing_admin = admins_before_removal.find!(&.node_id.==(0xA102_u64))
     outgoing_admin.icac.empty?.should be_false
     # The next RemoveAdmin attempt is interrupted before the Datastore changes.
     no_effect = jfa_command("matter_joint_fabric_joiner",
@@ -4709,9 +4725,20 @@ describe "three provisioned Joint Fabric Administrators" do
     persisted_ids = Array(Matter::Cluster::JointFabricDatastore::DatastoreAdministratorInformationEntryStruct)
       .from_tlv(persisted_data.to_slice).map(&.node_id)
     persisted_ids.should_not contain(0xA102_u64)
-    reconciled_datastore = jfa_command("matter_joint_fabric_joiner",
-      MatterJointFabricAdministrator::Device::CommandRequest.new("reconcile-datastore-removed", 0xA102_u64))
+    datastore_reconciliation = MatterJointFabricAdministrator::Device::CommandRequest.new("reconcile-datastore-removed",
+      0xA102_u64)
+    reconciled_datastore = jfa_command("matter_joint_fabric_joiner", datastore_reconciliation)
     reconciled_datastore.status.should eq("ok"), reconciled_datastore.error.to_s
+    joiner.restart!
+    joiner_client.close
+    joiner_client = Matter::Controller::Client.new(
+      counter_lease: joiner_store.counter_lease(joiner_bootstrap.fabric.controller_node_id))
+    assert_reconciled_removal(datastore_reconciliation, Matter::Controller::AdministratorRemoval::Stage::DatastoreRemoved,
+      "not awaiting bound Datastore reconciliation")
+    after_remove_admin = administrator_datastore_snapshot(joiner_client, joiner_peer,
+      joiner_bootstrap.fabric, 0xB102_u64)
+    after_remove_admin[:cat_version].should eq(before_removal_cat_version)
+    after_remove_admin[:admin_entries].should eq(admins_before_removal.reject(&.node_id.==(0xA102_u64)).map(&.to_slice))
     interrupted_before_noc = jfa_command("matter_joint_fabric_joiner",
       MatterJointFabricAdministrator::Device::CommandRequest.new("remove-administrator", 0xA102_u64,
         interrupt_before_anchor_noc: true))
