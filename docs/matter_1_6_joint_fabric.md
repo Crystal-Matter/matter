@@ -1082,7 +1082,11 @@ proofs ([DCL client guidance](https://github.com/zigbee-alliance/distributed-com
    an AnchorVerified restart before final Anchor NodeList confirmation,
    pre-RemoveFabric and
    pre-RemoveNode no-effect, and post-RemoveFabric/RemoveNode recovery through
-   live B restarts. It also covers a rollback-start restart before Anchor
+   live B restarts. When B loses the completion acknowledgement before
+   saving it, the scenario restarts B after recovery at `AnchorCommissioned`
+   and again at `RolledBack`. Retrying the same migration must leave the SDK
+   device on B alone, retain B’s committed NodeList entry and keep the AddNOC
+   count at one. It also covers a rollback-start restart before Anchor
    RemoveNode and recovery after the rollback removal commands.
 
 The opt-in `HttpDclRevocationSource` queries the v1.6 DCL
