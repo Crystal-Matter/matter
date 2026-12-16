@@ -1514,7 +1514,7 @@ describe "three provisioned Joint Fabric Administrators" do
       Matter::Controller::Pairing::CasePairing.new.pair(anchor_client,
         sdk_peer, anchor_bootstrap.fabric,
         peer_node_id: SDK_PRE_ACK_ANCHOR_NODE_ID, timeout: E2E::COMMAND_TIMEOUT)
-      pre_ack_fabrics = ->(client : Matter::Controller::Client) {
+      sdk_device_fabrics = ->(client : Matter::Controller::Client) {
         session = Matter::Controller::Pairing::CasePairing.new.pair(client,
           sdk_peer, joiner_bootstrap.fabric,
           peer_node_id: SDK_MIGRATION_OLD_NODE_ID, timeout: E2E::COMMAND_TIMEOUT)
@@ -1528,16 +1528,16 @@ describe "three provisioned Joint Fabric Administrators" do
         Array(Matter::Cluster::OperationalCredentials::Tlv::FabricDescriptor).from_tlv(data.to_slice)
           .map { |fabric| {fabric.fabric_id, fabric.root_public_key, fabric.node_id} }
       }
-      pre_ack_b = {joiner_bootstrap.fabric.fabric_id, joiner_bootstrap.fabric.root_public_key, SDK_MIGRATION_OLD_NODE_ID}
+      sdk_original_identity = {joiner_bootstrap.fabric.fabric_id, joiner_bootstrap.fabric.root_public_key, SDK_MIGRATION_OLD_NODE_ID}
       pre_ack_a = {anchor_bootstrap.fabric.fabric_id, anchor_bootstrap.fabric.root_public_key, SDK_PRE_ACK_ANCHOR_NODE_ID}
-      pre_ack_fabrics.call(joiner_client).sort_by(&.[2]).should eq([pre_ack_a, pre_ack_b].sort_by(&.[2]))
+      sdk_device_fabrics.call(joiner_client).sort_by(&.[2]).should eq([pre_ack_a, sdk_original_identity].sort_by(&.[2]))
       pre_ack_started = Time.instant
       pre_ack_recovered = pre_ack_command.call("reconcile-device-migration")
       pre_ack_recovered.status.should eq("ok"), pre_ack_recovered.error.to_s
       (Time.instant - pre_ack_started).should be >= sdk_recovery_interval
       # Recover the committed identity from disk before asking B to roll it back.
       joiner.restart!
-      pre_ack_fabrics.call(joiner_client).sort_by(&.[2]).should eq([pre_ack_a, pre_ack_b].sort_by(&.[2]))
+      sdk_device_fabrics.call(joiner_client).sort_by(&.[2]).should eq([pre_ack_a, sdk_original_identity].sort_by(&.[2]))
       pre_ack_command.call("inspect-device-migration-stage").inspected_migration_stage.should eq(
         Matter::Controller::JointFabricDeviceMigration::Stage::AnchorCommissioned.value)
       pre_ack_command.call("inspect-controller-migration-node").inspected_controller_migration_node_present.should be_true
@@ -1564,7 +1564,26 @@ describe "three provisioned Joint Fabric Administrators" do
         MatterJointFabricAdministrator::Device::BOOTSTRAP_JFA_ENDPOINT_ID).any? do |entry|
         entry.node_id == SDK_MIGRATION_OLD_NODE_ID && entry.commissioning_status_entry.state.committed?
       end.should be_true
-      pre_ack_fabrics.call(joiner_client).should eq([pre_ack_b])
+      sdk_device_fabrics.call(joiner_client).should eq([sdk_original_identity])
+
+      # Count AddNOC only for the following attempts with the same target identity.
+      File.delete?(sdk_add_noc_path)
+      ready_command = ->(operation : String) {
+        jfa_command("matter_joint_fabric_joiner",
+          MatterJointFabricAdministrator::Device::CommandRequest.new(operation, SDK_MIGRATION_OLD_NODE_ID,
+            fabric_id: anchor_bootstrap.fabric.fabric_id,
+            root_public_key: anchor_bootstrap.fabric.root_public_key,
+            anchor_node_id: SDK_MIGRATION_ANCHOR_NODE_ID, nonce: Random::Secure.hex(8),
+            peer_address: sdk_address, peer_port: E2E::DEVICE_PORT))
+      }
+      assert_ready_after_restart = -> {
+        duplicate = ready_command.call("reconcile-device-migration-no-effect")
+        duplicate.status.should eq("error")
+        duplicate.error.to_s.should contain("not awaiting a command outcome")
+        ready_command.call("inspect-device-migration-stage").inspected_migration_stage.should eq(
+          Matter::Controller::JointFabricDeviceMigration::Stage::Ready.value)
+        ready_command.call("inspect-controller-migration-node").inspected_controller_migration_node_present.should be_false
+      }
 
       # Lose B after it saves the SDK device's cumulative fail-safe deadline,
       # before AddNOC. A restart must retain the bound and cannot infer that
@@ -1634,13 +1653,9 @@ describe "three provisioned Joint Fabric Administrators" do
         timeout: sdk_recovery_interval + E2E::COMMAND_TIMEOUT)
       sdk_failsafe_no_effect.status.should eq("ok"), sdk_failsafe_no_effect.error.to_s
       (Time.instant - sdk_failsafe_recovery_started).should be >= sdk_recovery_interval
-      sdk_failsafe_ready = jfa_command("matter_joint_fabric_joiner",
-        MatterJointFabricAdministrator::Device::CommandRequest.new("inspect-device-migration-stage", SDK_MIGRATION_OLD_NODE_ID,
-          fabric_id: anchor_bootstrap.fabric.fabric_id,
-          root_public_key: anchor_bootstrap.fabric.root_public_key,
-          anchor_node_id: SDK_MIGRATION_ANCHOR_NODE_ID))
-      sdk_failsafe_ready.inspected_migration_stage.should eq(
-        Matter::Controller::JointFabricDeviceMigration::Stage::Ready.value)
+      joiner.restart!
+      assert_ready_after_restart.call
+      File.exists?(sdk_add_noc_path).should be_false
       sdk_interrupted_add_noc = jfa_command("matter_joint_fabric_joiner",
         MatterJointFabricAdministrator::Device::CommandRequest.new("migrate-device", SDK_MIGRATION_OLD_NODE_ID,
           fabric_id: anchor_bootstrap.fabric.fabric_id,
@@ -1651,9 +1666,6 @@ describe "three provisioned Joint Fabric Administrators" do
       sdk_interrupted_add_noc.status.should eq("error")
       sdk_interrupted_add_noc.error.to_s.should contain("Injected interruption after device AddNOC before CommissioningComplete")
       joiner.restart!
-      joiner_session = Matter::Controller::Pairing::CasePairing.new.pair(joiner_client,
-        joiner_peer, joiner_bootstrap.fabric,
-        peer_node_id: 0xB102_u64, timeout: E2E::COMMAND_TIMEOUT)
       sdk_add_noc_stage = jfa_command("matter_joint_fabric_joiner",
         MatterJointFabricAdministrator::Device::CommandRequest.new("inspect-device-migration-stage", SDK_MIGRATION_OLD_NODE_ID,
           fabric_id: anchor_bootstrap.fabric.fabric_id,
@@ -1713,22 +1725,13 @@ describe "three provisioned Joint Fabric Administrators" do
         timeout: sdk_recovery_interval + E2E::COMMAND_TIMEOUT)
       sdk_add_noc_no_effect.status.should eq("ok"), sdk_add_noc_no_effect.error.to_s
       (Time.instant - sdk_recovery_started).should be >= sdk_recovery_interval
-      sdk_b_session = Matter::Controller::Pairing::CasePairing.new.pair(joiner_client,
-        sdk_peer, joiner_bootstrap.fabric,
-        peer_node_id: SDK_MIGRATION_OLD_NODE_ID, timeout: E2E::COMMAND_TIMEOUT)
-      sdk_after_expiry = joiner_im.read_attribute(session: sdk_b_session, peer: sdk_peer,
-        endpoint_id: Matter::Node::ROOT_ENDPOINT_ID,
-        cluster_id: Matter::Cluster::OperationalCredentials::CLUSTER_ID,
-        attribute_id: Matter::Cluster::OperationalCredentials::ATTR_FABRICS,
-        fabric_filtered: false)
-      sdk_after_expiry_data = sdk_after_expiry.attribute_reports.as(Array(Matter::InteractionModel::AttributeReportIB))
-        .first.attribute_data.as(Matter::InteractionModel::AttributeDataIB).data.as(TLV::Any)
-      sdk_after_expiry_fabrics = Array(Matter::Cluster::OperationalCredentials::Tlv::FabricDescriptor)
-        .from_tlv(sdk_after_expiry_data.to_slice)
-      sdk_after_expiry_fabrics.size.should eq(1)
-      sdk_after_expiry_fabrics.first.fabric_id.should eq(joiner_bootstrap.fabric.fabric_id)
-      sdk_after_expiry_fabrics.first.root_public_key.should eq(joiner_bootstrap.fabric.root_public_key)
-      sdk_after_expiry_fabrics.first.node_id.should eq(SDK_MIGRATION_OLD_NODE_ID)
+      joiner.restart!
+      assert_ready_after_restart.call
+      sdk_device_fabrics.call(joiner_client).should eq([sdk_original_identity])
+      File.read(sdk_add_noc_path).should eq("1")
+      joiner_session = Matter::Controller::Pairing::CasePairing.new.pair(joiner_client,
+        joiner_peer, joiner_bootstrap.fabric,
+        peer_node_id: 0xB102_u64, timeout: E2E::COMMAND_TIMEOUT)
       jfa_node_list(anchor_im, anchor_session, anchor_peer,
         MatterJointFabricAdministrator::Device::ANCHOR_JFA_ENDPOINT_ID)
         .any?(&.node_id.==(SDK_MIGRATION_ANCHOR_NODE_ID)).should be_false
@@ -1736,19 +1739,6 @@ describe "three provisioned Joint Fabric Administrators" do
         MatterJointFabricAdministrator::Device::BOOTSTRAP_JFA_ENDPOINT_ID).any? do |entry|
         entry.node_id == SDK_MIGRATION_OLD_NODE_ID && entry.commissioning_status_entry.state.committed?
       end.should be_true
-      sdk_recovered_stage = jfa_command("matter_joint_fabric_joiner",
-        MatterJointFabricAdministrator::Device::CommandRequest.new("inspect-device-migration-stage", SDK_MIGRATION_OLD_NODE_ID,
-          fabric_id: anchor_bootstrap.fabric.fabric_id,
-          root_public_key: anchor_bootstrap.fabric.root_public_key,
-          anchor_node_id: SDK_MIGRATION_ANCHOR_NODE_ID))
-      sdk_recovered_stage.inspected_migration_stage.should eq(
-        Matter::Controller::JointFabricDeviceMigration::Stage::Ready.value)
-      sdk_rolled_back_controller_node = jfa_command("matter_joint_fabric_joiner",
-        MatterJointFabricAdministrator::Device::CommandRequest.new("inspect-controller-migration-node", SDK_MIGRATION_OLD_NODE_ID,
-          fabric_id: anchor_bootstrap.fabric.fabric_id,
-          root_public_key: anchor_bootstrap.fabric.root_public_key,
-          anchor_node_id: SDK_MIGRATION_ANCHOR_NODE_ID))
-      sdk_rolled_back_controller_node.inspected_controller_migration_node_present.should be_false
       sdk_reply_loss_path = File.join(E2E::LOG_DIR,
         "official-jf-migration-target-#{ENV.fetch("MATTER_E2E_RUN_ID", "manual")}.completion_reply_loss")
       File.delete?("#{sdk_reply_loss_path}.sent")
@@ -1763,6 +1753,7 @@ describe "three provisioned Joint Fabric Administrators" do
       File.delete?(sdk_reply_loss_path)
       sdk_unacknowledged_commissioning.status.should eq("error")
       sdk_unacknowledged_commissioning.error.to_s.should contain("timeout waiting for InvokeResponse")
+      File.read(sdk_add_noc_path).should eq("2")
       File.read("#{sdk_reply_loss_path}.sent").should eq("1")
       File.read("#{sdk_reply_loss_path}.dropped").should contain("successful SDK CommissioningComplete response")
       joiner.restart!

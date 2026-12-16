@@ -1086,7 +1086,10 @@ proofs ([DCL client guidance](https://github.com/zigbee-alliance/distributed-com
    saving it, the scenario restarts B after recovery at `AnchorCommissioned`
    and again at `RolledBack`. Retrying the same migration must leave the SDK
    device on B alone, retain B’s committed NodeList entry and keep the AddNOC
-   count at one. It also covers a rollback-start restart before Anchor
+   count at one. The SDK scenario also restarts B after recovery to `Ready`
+   both before AddNOC and after a provisional AddNOC expires. It checks that
+   B rejects duplicate reconciliation and sends AddNOC once per new attempt
+   that reaches credential installation. It covers a rollback-start restart before Anchor
    RemoveNode and recovery after the rollback removal commands.
 
 The opt-in `HttpDclRevocationSource` queries the v1.6 DCL
