@@ -2345,6 +2345,17 @@ describe "three provisioned Joint Fabric Administrators" do
           anchor_node_id: SDK_MIGRATION_ANCHOR_NODE_ID,
           peer_address: sdk_address, peer_port: E2E::DEVICE_PORT))
       sdk_reconciled_old_node.status.should eq("ok"), sdk_reconciled_old_node.error.to_s
+      # Recover the terminal journal before retrying with B's fabric already gone.
+      joiner.restart!
+      joiner_session = Matter::Controller::Pairing::CasePairing.new.pair(joiner_client,
+        joiner_peer, joiner_bootstrap.fabric,
+        peer_node_id: 0xB102_u64, timeout: E2E::COMMAND_TIMEOUT)
+      sdk_complete_stage = MatterJointFabricAdministrator::Device::CommandRequest.new("inspect-device-migration-stage", SDK_MIGRATION_OLD_NODE_ID,
+        fabric_id: anchor_bootstrap.fabric.fabric_id,
+        root_public_key: anchor_bootstrap.fabric.root_public_key,
+        anchor_node_id: SDK_MIGRATION_ANCHOR_NODE_ID)
+      jfa_command("matter_joint_fabric_joiner", sdk_complete_stage).inspected_migration_stage.should eq(
+        Matter::Controller::JointFabricDeviceMigration::Stage::Complete.value)
       sdk_migration = jfa_command("matter_joint_fabric_joiner",
         MatterJointFabricAdministrator::Device::CommandRequest.new("migrate-device", SDK_MIGRATION_OLD_NODE_ID,
           fabric_id: anchor_bootstrap.fabric.fabric_id,
@@ -2352,6 +2363,8 @@ describe "three provisioned Joint Fabric Administrators" do
           anchor_node_id: SDK_MIGRATION_ANCHOR_NODE_ID,
           peer_address: sdk_address, peer_port: E2E::DEVICE_PORT))
       sdk_migration.status.should eq("ok"), sdk_migration.error.to_s
+      File.read(sdk_add_noc_path).should eq("2")
+      File.read("#{sdk_reply_loss_path}.sent").should eq("1")
       File.read("#{sdk_remove_reply_loss_path}.sent").should eq("1")
       fresh_sdk_client = Matter::Controller::Client.new(
         counter_lease: anchor_store.counter_lease(anchor_bootstrap.fabric.controller_node_id),
@@ -2402,12 +2415,7 @@ describe "three provisioned Joint Fabric Administrators" do
         MatterJointFabricAdministrator::Device::BOOTSTRAP_JFA_ENDPOINT_ID).any? do |entry|
         entry.node_id == SDK_MIGRATION_OLD_NODE_ID
       end.should be_false
-      sdk_complete_stage = jfa_command("matter_joint_fabric_joiner",
-        MatterJointFabricAdministrator::Device::CommandRequest.new("inspect-device-migration-stage", SDK_MIGRATION_OLD_NODE_ID,
-          fabric_id: anchor_bootstrap.fabric.fabric_id,
-          root_public_key: anchor_bootstrap.fabric.root_public_key,
-          anchor_node_id: SDK_MIGRATION_ANCHOR_NODE_ID))
-      sdk_complete_stage.inspected_migration_stage.should eq(
+      jfa_command("matter_joint_fabric_joiner", sdk_complete_stage).inspected_migration_stage.should eq(
         Matter::Controller::JointFabricDeviceMigration::Stage::Complete.value)
       sdk_committed_controller_node = jfa_command("matter_joint_fabric_joiner",
         MatterJointFabricAdministrator::Device::CommandRequest.new("inspect-controller-migration-node", SDK_MIGRATION_OLD_NODE_ID,
