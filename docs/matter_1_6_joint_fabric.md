@@ -1089,7 +1089,12 @@ proofs ([DCL client guidance](https://github.com/zigbee-alliance/distributed-com
    count at one. The SDK scenario also restarts B after recovery to `Ready`
    both before AddNOC and after a provisional AddNOC expires. It checks that
    B rejects duplicate reconciliation and sends AddNOC once per new attempt
-   that reaches credential installation. It covers a rollback-start restart before Anchor
+   that reaches credential installation. After B reconciles the final RemoveNode,
+   the scenario restarts B and checks that the journal remains at `Complete`
+   across a migration retry. AddNOC, CommissioningComplete and RemoveFabric
+   counts must stay unchanged, and a fresh CASE session on A must show only
+   the migrated fabric and its certificate chain.
+   It covers a rollback-start restart before Anchor
    RemoveNode and recovery after the rollback removal commands.
 
 The opt-in `HttpDclRevocationSource` queries the v1.6 DCL
