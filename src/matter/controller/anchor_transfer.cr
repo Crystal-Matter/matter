@@ -52,6 +52,23 @@ module Matter
         def initialize(@candidate_node_id : UInt64, @stage : Stage = Stage::Ready)
         end
 
+        getter source_anchor_node_id : UInt64? = nil
+        getter source_fabric_id : UInt64? = nil
+        getter source_root_public_key : Bytes? = nil
+
+        # After completion the old Datastore can no longer identify the source.
+        # Never learn its identity from a retry once the transfer has started.
+        def bind_source!(anchor_node_id : UInt64, fabric_id : UInt64, root_public_key : Bytes) : Nil
+          if @stage.ready? && @source_anchor_node_id.nil? && @source_fabric_id.nil? && @source_root_public_key.nil?
+            @source_anchor_node_id = anchor_node_id
+            @source_fabric_id = fabric_id
+            @source_root_public_key = root_public_key.dup
+          elsif @source_anchor_node_id != anchor_node_id || @source_fabric_id != fabric_id ||
+                @source_root_public_key != root_public_key
+            raise Matter::AuthenticationError.new("Outgoing Anchor differs from transfer journal")
+          end
+        end
+
         # Capture the candidate device credential before the Requesting save.
         # The first persisted stage therefore contains evidence of the NOC
         # that must still be present at Copying and before A's rotation.

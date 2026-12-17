@@ -1147,6 +1147,21 @@ describe Matter::Controller::AnchorTransfer::Workflow do
     restored.candidate_operational_cert.should be_nil
   end
 
+  it "pins the outgoing Anchor across restart and refuses to infer missing evidence after Ready" do
+    journal = Matter::Controller::AnchorTransfer::Journal.new(0xA103_u64)
+    root = Matter::Crypto::StandardCrypto.new.create_key_pair.public_key
+    journal.bind_source!(0xA102_u64, 0xA100_u64, root)
+    journal.stage = TransferStage::Completed
+    restored = Matter::Controller::AnchorTransfer::Journal.from_document(journal.to_document)
+    restored.bind_source!(0xA102_u64, 0xA100_u64, root)
+    expect_raises(Matter::AuthenticationError) { restored.bind_source!(0xA104_u64, 0xA100_u64, root) }
+    expect_raises(Matter::AuthenticationError) { restored.bind_source!(0xA102_u64, 0xB100_u64, root) }
+    other_root = Matter::Crypto::StandardCrypto.new.create_key_pair.public_key
+    expect_raises(Matter::AuthenticationError) { restored.bind_source!(0xA102_u64, 0xA100_u64, other_root) }
+    unbound = Matter::Controller::AnchorTransfer::Journal.new(0xA103_u64, TransferStage::Transferred)
+    expect_raises(Matter::AuthenticationError) { unbound.bind_source!(0xA102_u64, 0xA100_u64, root) }
+  end
+
   it "saves candidate credential evidence before requesting the old Anchor freeze" do
     key = Matter::Crypto::StandardCrypto.new.create_key_pair
     fabric = Matter::Fabric.new(0xB100_u64, 1_u8, 0xB102_u64, key.public_key,

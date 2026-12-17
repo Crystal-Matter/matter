@@ -1037,6 +1037,10 @@ proofs ([DCL client guidance](https://github.com/zigbee-alliance/distributed-com
    the separate matter.js device test covers the live VVS certificate path.
 2. Exercise interruption at each remaining Anchor transfer and administrator
    removal journal transition. The Docker three-administrator scenario covers
+   retries against the outgoing Anchor node ID, fabric ID and root public key
+   recorded before the first request. The JFA rejects a different source even
+   after completion. Older JFA journals past `Ready` without this evidence
+   require host reconciliation before retry. The scenario also covers
    A-to-B transfer with B restarts after reconciliation of both the request
    and completion acknowledgements. B rejects duplicate reconciliation,
    retains the saved `Requested` or `Transferred` stage, and resumes copying
