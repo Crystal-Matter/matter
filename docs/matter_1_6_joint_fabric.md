@@ -1089,7 +1089,12 @@ proofs ([DCL client guidance](https://github.com/zigbee-alliance/distributed-com
    count at one. The SDK scenario also restarts B after recovery to `Ready`
    both before AddNOC and after a provisional AddNOC expires. It checks that
    B rejects duplicate reconciliation and sends AddNOC once per new attempt
-   that reaches credential installation. After B reconciles the final RemoveNode,
+   that reaches credential installation. B restarts at `AnchorNodeAdded` and
+   `OldFabricRemoved` after successful reconciliation and again after confirming
+   that the next removal had no effect. Both fabrics must remain on the SDK
+   device until RemoveFabric succeeds. B must then retain its committed
+   NodeList entry until RemoveNode succeeds.
+   After B reconciles the final RemoveNode,
    the scenario restarts B and checks that the journal remains at `Complete`
    across a migration retry. AddNOC, CommissioningComplete and RemoveFabric
    counts must stay unchanged, and a fresh CASE session on A must show only
