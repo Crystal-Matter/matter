@@ -2063,10 +2063,6 @@ module MatterJointFabricAdministrator
         admin_vendor_id: old_fabric.vendor_id,
         intermediate_cert: old_fabric.intermediate_cert,
         ipk_epoch_keys: old_fabric.ipk_epoch_keys)
-      scanner = Matter::Controller::Scanner.new
-      old_client = leased_case_client(old_fabric.node_id)
-      own_client = leased_case_client(bootstrap.fabric.controller_node_id)
-      own_im = Matter::Controller::ImClient.new(own_client)
       journal = if document = persistence.app_document(APP_TRANSFER_DOCUMENT)
                   Matter::Controller::AnchorTransfer::Journal.from_document(document)
                 else
@@ -2094,9 +2090,15 @@ module MatterJointFabricAdministrator
           raise Matter::ConfigurationError.new("Anchor transfer is not awaiting the requested Administrator rotation")
         end
       end
+      journal.bind_source!(old_anchor_node_id, old_fabric.fabric_id, old_fabric.root_public_key)
+      return if journal.stage.completed?
+
+      scanner = Matter::Controller::Scanner.new
+      old_client = leased_case_client(old_fabric.node_id)
+      own_client = leased_case_client(bootstrap.fabric.controller_node_id)
+      own_im = Matter::Controller::ImClient.new(own_client)
       @transfer_in_progress = true
       begin
-        return if journal.stage.completed?
         scanner.start
         scanner.query_operational
         if journal.stage.completing?
@@ -3151,6 +3153,7 @@ module MatterJointFabricAdministrator
       unless journal.stage.requesting? && journal.candidate_node_id == old_fabric.node_id
         raise Matter::ConfigurationError.new("Anchor transfer is not awaiting requester reconciliation")
       end
+      journal.bind_source!(old_anchor_node_id, old_fabric.fabric_id, old_fabric.root_public_key)
       backend = Matter::Storage::YamlFile.new(proof_path)
       backend.open
       proof = begin
@@ -3224,6 +3227,7 @@ module MatterJointFabricAdministrator
       unless journal.stage.completing? && journal.candidate_node_id == old_fabric.node_id
         raise Matter::ConfigurationError.new("Anchor transfer is not awaiting completion reconciliation")
       end
+      journal.bind_source!(old_anchor_node_id, old_fabric.fabric_id, old_fabric.root_public_key)
       backend = Matter::Storage::YamlFile.new(proof_path)
       backend.open
       proof = begin

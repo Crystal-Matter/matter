@@ -4187,6 +4187,13 @@ describe "three provisioned Joint Fabric Administrators" do
     joiner.restart!
     assert_reconciled_transfer("reconcile-transfer-complete", completion_nonce,
       Matter::Controller::AnchorTransfer::Stage::Transferred, "not awaiting completion reconciliation")
+    reject_wrong_anchor = -> {
+      wrong_anchor = jfa_command("matter_joint_fabric_joiner",
+        MatterJointFabricAdministrator::Device::CommandRequest.new("transfer-anchor", 0xA104_u64))
+      wrong_anchor.status.should eq("error")
+      wrong_anchor.error.to_s.should contain("Outgoing Anchor differs from transfer journal")
+    }
+    reject_wrong_anchor.call
     interrupted_follow_up = jfa_command("matter_joint_fabric_joiner",
       MatterJointFabricAdministrator::Device::CommandRequest.new("transfer-anchor", 0xA102_u64,
         interrupt_before_transfer_follow_up: true))
@@ -4490,6 +4497,10 @@ describe "three provisioned Joint Fabric Administrators" do
     completed_stage = jfa_command("matter_joint_fabric_joiner",
       MatterJointFabricAdministrator::Device::CommandRequest.new("inspect-transfer-stage", 0xA102_u64))
     completed_stage.inspected_transfer_stage.should eq(Matter::Controller::AnchorTransfer::Stage::Completed.value)
+    reject_wrong_anchor.call
+    completed_retry = jfa_command("matter_joint_fabric_joiner",
+      MatterJointFabricAdministrator::Device::CommandRequest.new("transfer-anchor", 0xA102_u64))
+    completed_retry.status.should eq("ok"), completed_retry.error.to_s
     promoted_noc_after_transfer = administrator_noc(joiner_client, joiner_peer,
       joiner_bootstrap.fabric, 0xB102_u64)
     promoted_noc_after_transfer.noc.should eq(promoted_noc_before_restart.noc)
