@@ -693,7 +693,10 @@ endpoint. The example obtains a fresh nonce-bound completion witness from the
 old Anchor's flushed private role and transfer-watch records through its
 opt-in, provisioned local command channel. The witness binds the old fabric,
 its root and Anchor Node ID, the authenticated requester on that fabric, and
-the mapped new Anchor Node ID. An embedding host must provide an equivalently
+the mapped new Anchor Node ID. The controller checks the witness against
+recorded source and candidate node identities even if the caller and witness
+agree on a different node. The JFA also checks the candidate fabric ID and
+root across promotion, when its NOC and CATs change. An embedding host must provide an equivalently
 authenticated and durable witness channel before it can reconcile
 `Completing`; when the channel or witness is unavailable, recovery fails closed.
 

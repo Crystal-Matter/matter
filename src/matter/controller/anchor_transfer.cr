@@ -88,10 +88,15 @@ module Matter
           @candidate_cat_values = fabric.cats.map(&.value)
         end
 
-        def candidate_credential_matches?(fabric : Fabric) : Bool
+        # Promotion rotates the NOC and CATs without changing the candidate's identity.
+        def candidate_identity_matches?(fabric : Fabric) : Bool
           @candidate_fabric_id == fabric.fabric_id &&
             @candidate_root_public_key == fabric.root_public_key &&
-            @candidate_operational_node_id == fabric.node_id &&
+            @candidate_operational_node_id == fabric.node_id
+        end
+
+        def candidate_credential_matches?(fabric : Fabric) : Bool
+          candidate_identity_matches?(fabric) &&
             @candidate_operational_cert == fabric.operational_cert &&
             @candidate_intermediate_cert == fabric.intermediate_cert &&
             @candidate_cat_values == fabric.cats.map(&.value)
@@ -1099,6 +1104,14 @@ module Matter
             raise Matter::ConfigurationError.new("Anchor transfer is not awaiting completion reconciliation")
           end
           raise Matter::AuthenticationError.new("Old Anchor completion witness has no nonce") if expected_nonce.empty?
+          # Direct controller callers may use an unbound journal. When the host
+          # recorded identities, the supplied expectations cannot override them.
+          if journal.source_anchor_node_id || journal.source_fabric_id || journal.source_root_public_key
+            journal.bind_source!(old_anchor_node_id, old_fabric_id, old_root_public_key)
+          end
+          if journal.candidate_operational_node_id && journal.candidate_operational_node_id != new_anchor_node_id
+            raise Matter::AuthenticationError.new("New Anchor differs from transfer journal")
+          end
           unless witness.nonce == expected_nonce &&
                  witness.transfer_complete? &&
                  witness.old_anchor_node_id == old_anchor_node_id &&

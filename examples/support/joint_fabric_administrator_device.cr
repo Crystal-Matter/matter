@@ -2020,6 +2020,15 @@ module MatterJointFabricAdministrator
       close_new_anchor_subscription
     end
 
+    private def verify_transfer_identities!(journal : Matter::Controller::AnchorTransfer::Journal,
+                                            old_anchor_node_id : UInt64, old_fabric : Matter::Fabric,
+                                            own_fabric : Matter::Fabric) : Nil
+      unless journal.candidate_identity_matches?(own_fabric)
+        raise Matter::AuthenticationError.new("Candidate Anchor identity differs from transfer journal")
+      end
+      journal.bind_source!(old_anchor_node_id, old_fabric.fabric_id, old_fabric.root_public_key)
+    end
+
     # An explicit console command is the candidate's user consent. Resolve
     # all peers and obtain a consistent committed Datastore before asking the
     # old Anchor to freeze; network operations after that point are journaled.
@@ -2090,7 +2099,7 @@ module MatterJointFabricAdministrator
           raise Matter::ConfigurationError.new("Anchor transfer is not awaiting the requested Administrator rotation")
         end
       end
-      journal.bind_source!(old_anchor_node_id, old_fabric.fabric_id, old_fabric.root_public_key)
+      verify_transfer_identities!(journal, old_anchor_node_id, old_fabric, own_fabric)
       return if journal.stage.completed?
 
       scanner = Matter::Controller::Scanner.new
@@ -3153,7 +3162,7 @@ module MatterJointFabricAdministrator
       unless journal.stage.requesting? && journal.candidate_node_id == old_fabric.node_id
         raise Matter::ConfigurationError.new("Anchor transfer is not awaiting requester reconciliation")
       end
-      journal.bind_source!(old_anchor_node_id, old_fabric.fabric_id, old_fabric.root_public_key)
+      verify_transfer_identities!(journal, old_anchor_node_id, old_fabric, own_fabric)
       backend = Matter::Storage::YamlFile.new(proof_path)
       backend.open
       proof = begin
@@ -3227,7 +3236,7 @@ module MatterJointFabricAdministrator
       unless journal.stage.completing? && journal.candidate_node_id == old_fabric.node_id
         raise Matter::ConfigurationError.new("Anchor transfer is not awaiting completion reconciliation")
       end
-      journal.bind_source!(old_anchor_node_id, old_fabric.fabric_id, old_fabric.root_public_key)
+      verify_transfer_identities!(journal, old_anchor_node_id, old_fabric, own_fabric)
       backend = Matter::Storage::YamlFile.new(proof_path)
       backend.open
       proof = begin

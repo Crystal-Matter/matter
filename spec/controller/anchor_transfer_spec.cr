@@ -1452,6 +1452,41 @@ describe Matter::Controller::AnchorTransfer::Workflow do
     end
   end
 
+  it "rejects matching caller and witness identities that contradict the saved transfer" do
+    root = Matter::Crypto::StandardCrypto.new.create_key_pair.public_key
+    key = Matter::Crypto::StandardCrypto.new.create_key_pair
+    candidate = Matter::Fabric.new(0xB100_u64, 1_u8, 0xB102_u64, key.public_key,
+      Bytes[1_u8], key, Bytes.new(Matter::Fabric::IPK_SIZE, 0xA5_u8),
+      intermediate_cert: Bytes[2_u8])
+    journal = Matter::Controller::AnchorTransfer::Journal.new(0xA103_u64)
+    journal.bind_source!(0xA102_u64, 0xA100_u64, root)
+    journal.capture_candidate_credential!(candidate)
+    journal.stage = TransferStage::Completing
+    restored = Matter::Controller::AnchorTransfer::Journal.from_document(journal.to_document)
+    candidate.operational_cert = Bytes[3_u8]
+    restored.candidate_identity_matches?(candidate).should be_true
+    restored.candidate_credential_matches?(candidate).should be_false
+    other = Matter::Fabric.new(0xB101_u64, 1_u8, candidate.node_id, key.public_key,
+      candidate.operational_cert, key, candidate.ipk, intermediate_cert: candidate.intermediate_cert)
+    restored.candidate_identity_matches?(other).should be_false
+
+    saved = 0
+    save = ->(_item : Matter::Controller::AnchorTransfer::Journal) { saved += 1; nil }
+    reconcile = ->(source : UInt64, target : UInt64) {
+      witness = Matter::Controller::AnchorTransfer::CompletionWitness.new(
+        "nonce", source, 0xA100_u64, root, 0xA103_u64, target, true)
+      Matter::Controller::AnchorTransfer::Workflow.reconcile_completion_journal!(restored,
+        witness, save, "nonce", source, 0xA100_u64, root, target)
+    }
+    expect_raises(Matter::AuthenticationError) { reconcile.call(0xA104_u64, 0xB102_u64) }
+    expect_raises(Matter::AuthenticationError) { reconcile.call(0xA102_u64, 0xB103_u64) }
+    saved.should eq(0)
+    restored.stage.should eq(TransferStage::Completing)
+    reconcile.call(0xA102_u64, 0xB102_u64)
+    saved.should eq(1)
+    restored.stage.should eq(TransferStage::Transferred)
+  end
+
   it "reconciles a lost Complete response only with a fresh matching old-Anchor witness" do
     root = Bytes[0x04, 0x11, 0x22]
     journal = Matter::Controller::AnchorTransfer::Journal.new(0xA103_u64, TransferStage::Completing)
