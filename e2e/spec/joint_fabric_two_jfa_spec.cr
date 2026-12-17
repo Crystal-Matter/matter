@@ -2013,14 +2013,25 @@ describe "three provisioned Joint Fabric Administrators" do
           anchor_node_id: SDK_MIGRATION_ANCHOR_NODE_ID,
           peer_address: sdk_address, peer_port: E2E::DEVICE_PORT))
       sdk_reconciled_registration.status.should eq("ok"), sdk_reconciled_registration.error.to_s
-      sdk_registered_stage = jfa_command("matter_joint_fabric_joiner",
-        MatterJointFabricAdministrator::Device::CommandRequest.new("inspect-device-migration-stage", SDK_MIGRATION_OLD_NODE_ID,
-          fabric_id: anchor_bootstrap.fabric.fabric_id,
-          root_public_key: anchor_bootstrap.fabric.root_public_key,
-          anchor_node_id: SDK_MIGRATION_ANCHOR_NODE_ID))
-      sdk_registered_stage.inspected_migration_stage.should eq(
-        Matter::Controller::JointFabricDeviceMigration::Stage::AnchorNodeAdded.value)
-      File.read("#{sdk_reply_loss_path}.sent").should eq("1")
+      sdk_remove_reply_loss_path = File.join(E2E::LOG_DIR,
+        "official-jf-migration-target-#{ENV.fetch("MATTER_E2E_RUN_ID", "manual")}.remove_fabric_reply_loss")
+      File.delete?("#{sdk_remove_reply_loss_path}.sent")
+      File.delete?("#{sdk_remove_reply_loss_path}.dropped")
+      # Restart at each durable boundary before allowing the next removal.
+      restart_at_removal_stage = ->(expected : Matter::Controller::JointFabricDeviceMigration::Stage) {
+        joiner.restart!
+        stage = jfa_command("matter_joint_fabric_joiner",
+          MatterJointFabricAdministrator::Device::CommandRequest.new("inspect-device-migration-stage", SDK_MIGRATION_OLD_NODE_ID,
+            fabric_id: anchor_bootstrap.fabric.fabric_id,
+            root_public_key: anchor_bootstrap.fabric.root_public_key,
+            anchor_node_id: SDK_MIGRATION_ANCHOR_NODE_ID))
+        stage.inspected_migration_stage.should eq(expected.value)
+        File.read(sdk_add_noc_path).should eq("2")
+        File.read("#{sdk_reply_loss_path}.sent").should eq("1")
+      }
+      restart_at_removal_stage.call(Matter::Controller::JointFabricDeviceMigration::Stage::AnchorNodeAdded)
+      sdk_anchor_identity = {anchor_bootstrap.fabric.fabric_id, anchor_bootstrap.fabric.root_public_key, SDK_MIGRATION_ANCHOR_NODE_ID}
+      sdk_device_fabrics.call(joiner_client).sort_by(&.[2]).should eq([sdk_anchor_identity, sdk_original_identity].sort_by(&.[2]))
       sdk_interrupted_removal = jfa_command("matter_joint_fabric_joiner",
         MatterJointFabricAdministrator::Device::CommandRequest.new("migrate-device", SDK_MIGRATION_OLD_NODE_ID,
           fabric_id: anchor_bootstrap.fabric.fabric_id,
@@ -2093,10 +2104,9 @@ describe "three provisioned Joint Fabric Administrators" do
           nonce: Random::Secure.hex(8), anchor_node_id: SDK_MIGRATION_ANCHOR_NODE_ID,
           peer_address: sdk_address, peer_port: E2E::DEVICE_PORT))
       sdk_no_effect.status.should eq("ok"), sdk_no_effect.error.to_s
-      sdk_remove_reply_loss_path = File.join(E2E::LOG_DIR,
-        "official-jf-migration-target-#{ENV.fetch("MATTER_E2E_RUN_ID", "manual")}.remove_fabric_reply_loss")
-      File.delete?("#{sdk_remove_reply_loss_path}.sent")
-      File.delete?("#{sdk_remove_reply_loss_path}.dropped")
+      restart_at_removal_stage.call(Matter::Controller::JointFabricDeviceMigration::Stage::AnchorNodeAdded)
+      File.exists?("#{sdk_remove_reply_loss_path}.sent").should be_false
+      sdk_device_fabrics.call(joiner_client).sort_by(&.[2]).should eq([sdk_anchor_identity, sdk_original_identity].sort_by(&.[2]))
       File.write(sdk_remove_reply_loss_path, "")
       sdk_interrupted_after_removal = jfa_command("matter_joint_fabric_joiner",
         MatterJointFabricAdministrator::Device::CommandRequest.new("migrate-device", SDK_MIGRATION_OLD_NODE_ID,
@@ -2191,14 +2201,11 @@ describe "three provisioned Joint Fabric Administrators" do
           anchor_node_id: SDK_MIGRATION_ANCHOR_NODE_ID,
           peer_address: sdk_address, peer_port: E2E::DEVICE_PORT))
       sdk_reconciled_removal.status.should eq("ok"), sdk_reconciled_removal.error.to_s
+      restart_at_removal_stage.call(Matter::Controller::JointFabricDeviceMigration::Stage::OldFabricRemoved)
       File.read("#{sdk_remove_reply_loss_path}.sent").should eq("1")
-      sdk_reconciled_stage = jfa_command("matter_joint_fabric_joiner",
-        MatterJointFabricAdministrator::Device::CommandRequest.new("inspect-device-migration-stage", SDK_MIGRATION_OLD_NODE_ID,
-          fabric_id: anchor_bootstrap.fabric.fabric_id,
-          root_public_key: anchor_bootstrap.fabric.root_public_key,
-          anchor_node_id: SDK_MIGRATION_ANCHOR_NODE_ID))
-      sdk_reconciled_stage.inspected_migration_stage.should eq(
-        Matter::Controller::JointFabricDeviceMigration::Stage::OldFabricRemoved.value)
+      joiner_session = Matter::Controller::Pairing::CasePairing.new.pair(joiner_client,
+        joiner_peer, joiner_bootstrap.fabric,
+        peer_node_id: 0xB102_u64, timeout: E2E::COMMAND_TIMEOUT)
       sdk_old_node_before_no_effect = jfa_node_list(joiner_im, joiner_session, joiner_peer,
         MatterJointFabricAdministrator::Device::BOOTSTRAP_JFA_ENDPOINT_ID)
         .map { |entry| {entry.node_id, entry.commissioning_status_entry.state} }
@@ -2260,13 +2267,11 @@ describe "three provisioned Joint Fabric Administrators" do
           anchor_node_id: SDK_MIGRATION_ANCHOR_NODE_ID,
           peer_address: sdk_address, peer_port: E2E::DEVICE_PORT))
       sdk_old_node_no_effect.status.should eq("ok"), sdk_old_node_no_effect.error.to_s
-      sdk_old_node_no_effect_stage = jfa_command("matter_joint_fabric_joiner",
-        MatterJointFabricAdministrator::Device::CommandRequest.new("inspect-device-migration-stage", SDK_MIGRATION_OLD_NODE_ID,
-          fabric_id: anchor_bootstrap.fabric.fabric_id,
-          root_public_key: anchor_bootstrap.fabric.root_public_key,
-          anchor_node_id: SDK_MIGRATION_ANCHOR_NODE_ID))
-      sdk_old_node_no_effect_stage.inspected_migration_stage.should eq(
-        Matter::Controller::JointFabricDeviceMigration::Stage::OldFabricRemoved.value)
+      restart_at_removal_stage.call(Matter::Controller::JointFabricDeviceMigration::Stage::OldFabricRemoved)
+      File.read("#{sdk_remove_reply_loss_path}.sent").should eq("1")
+      joiner_session = Matter::Controller::Pairing::CasePairing.new.pair(joiner_client,
+        joiner_peer, joiner_bootstrap.fabric,
+        peer_node_id: 0xB102_u64, timeout: E2E::COMMAND_TIMEOUT)
       jfa_node_list(joiner_im, joiner_session, joiner_peer,
         MatterJointFabricAdministrator::Device::BOOTSTRAP_JFA_ENDPOINT_ID)
         .map { |entry| {entry.node_id, entry.commissioning_status_entry.state} }
