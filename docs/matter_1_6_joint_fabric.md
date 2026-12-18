@@ -498,6 +498,10 @@ blocked removal for operator reconciliation.
   against split ownership. After that authenticated proof, it deletes the
   stale B device record from the controller store before journaling Complete;
   a failed local save leaves the removal stage pending for reconciliation.
+  Migration and rollback reject empty Fabrics lists, reserved or duplicate
+  fabric indexes, and repeated root and fabric ID pairs before selecting a
+  removal target or accepting evidence of removal. Different roots may use
+  the same fabric ID.
   Rollback is available before B removal. An
   interrupted rollback can be resumed explicitly: authenticated reads check
   whether each A NodeList and device fabric removal took effect before issuing

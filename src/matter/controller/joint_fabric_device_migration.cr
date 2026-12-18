@@ -779,7 +779,26 @@ module Matter
             Cluster::OperationalCredentials::ATTR_FABRICS, fabric_filtered: false)
           data = report.attribute_reports.try(&.find(&.attribute_data)).try(&.attribute_data).try(&.data) ||
                  raise Matter::ProtocolError.new("OperationalCredentials Fabrics read omitted data")
-          Array(Cluster::OperationalCredentials::Tlv::FabricDescriptor).from_tlv(data.to_slice)
+          descriptors = Array(Cluster::OperationalCredentials::Tlv::FabricDescriptor).from_tlv(data.to_slice)
+          NetworkPort.validate_fabric_list!(descriptors)
+          descriptors
+        end
+
+        # A CASE peer must have at least its own fabric. RemoveFabric addresses
+        # a local index, while migration identifies fabrics by root and ID.
+        def self.validate_fabric_list!(descriptors : Array(Cluster::OperationalCredentials::Tlv::FabricDescriptor)) : Nil
+          raise Matter::AuthenticationError.new("Device returned an empty Fabrics list") if descriptors.empty?
+          indexes = Set(UInt8).new
+          identities = Set(Tuple(UInt64, Bytes)).new
+          descriptors.each do |entry|
+            unless Fabric::MIN_FABRIC_INDEX <= entry.fabric_index <= Fabric::MAX_FABRIC_INDEX &&
+                   indexes.add?(entry.fabric_index)
+              raise Matter::AuthenticationError.new("Device reported an invalid or duplicate fabric index")
+            end
+            unless identities.add?({entry.fabric_id, entry.root_public_key})
+              raise Matter::AuthenticationError.new("Device reported a duplicate fabric identity")
+            end
+          end
         end
 
         private def datastore_nodes(im : ImClient, session : Session::SecureContext,
