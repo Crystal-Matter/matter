@@ -633,15 +633,9 @@ module Matter
           unless endpoint == @administrator_endpoint
             raise Matter::AuthenticationError.new("Target JFA endpoint changed during Anchor follow-up")
           end
-          old_index = find_old_fabric(session)
-          unless old_index
-            if @journal.stage.ready? || @journal.stage.cross_signing?
-              raise Matter::CommissioningError.new("Old Anchor fabric is absent before participant cross-signing")
-            end
-            advance(Stage::Completed)
-            return
-          end
           if @journal.stage.ready?
+            old_index = find_old_fabric(session) ||
+                        raise Matter::CommissioningError.new("Old Anchor fabric is absent before participant cross-signing")
             current_index = JointCommissioning.read_administrator_fabric_index(
               @im, session, @peer, @administrator_endpoint)
             unless current_index == old_index
@@ -683,6 +677,11 @@ module Matter
             persist_change!(completed)
           end
           if @journal.stage.cross_signed? || @journal.stage.removing_old?
+            # Cross-signing and its durable callbacks can outlive a fabric index.
+            unless old_index = find_old_fabric(session)
+              advance(Stage::Completed)
+              return
+            end
             advance(Stage::RemovingOld) unless @journal.stage.removing_old?
             remove_old_fabric(session, old_index)
             @after_old_fabric_removed.try(&.call)
@@ -725,11 +724,18 @@ module Matter
           data = report.attribute_reports.try(&.find(&.attribute_data)).try(&.attribute_data).try(&.data)
           raise Matter::ProtocolError.new("Participant Fabrics read omitted data") unless data
           descriptors = Array(Cluster::OperationalCredentials::Tlv::FabricDescriptor).from_tlv(data.to_slice)
-          old = descriptors.find do |descriptor|
+          matches = descriptors.select do |descriptor|
             descriptor.fabric_id == @old_fabric_id &&
               descriptor.root_public_key == @old_root_public_key
           end
-          old.try(&.fabric_index)
+          return if matches.empty?
+          old = matches.first
+          unless matches.size == 1 && old.node_id == @target_node_id &&
+                 Fabric::MIN_FABRIC_INDEX <= old.fabric_index <= Fabric::MAX_FABRIC_INDEX &&
+                 descriptors.count { |entry| entry.fabric_index == old.fabric_index } == 1
+            raise Matter::AuthenticationError.new("Participant old Anchor fabric identity or index is ambiguous")
+          end
+          old.fabric_index
         end
 
         private def remove_old_fabric(session : Session::SecureContext, index : UInt8) : Nil
