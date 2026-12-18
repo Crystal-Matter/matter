@@ -728,7 +728,7 @@ module Matter
             descriptor.fabric_id == @old_fabric_id &&
               descriptor.root_public_key == @old_root_public_key
           end
-          return nil if matches.empty?
+          return if matches.empty?
           old = matches.first
           unless matches.size == 1 && old.node_id == @target_node_id &&
                  Fabric::MIN_FABRIC_INDEX <= old.fabric_index <= Fabric::MAX_FABRIC_INDEX &&
