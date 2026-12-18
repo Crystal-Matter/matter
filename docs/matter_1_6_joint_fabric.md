@@ -722,6 +722,10 @@ rewinds `CrossSigning` to `Ready`. A missing or mismatched witness leaves the
 journal blocked and C's old fabric in place. Before a Ready retry, B re-reads
 C's JFA AdministratorFabricIndex over CASE and requires the old fabric index;
 a concurrent cross-sign that changed C's JFA binding fails closed.
+After cross-signing and on removal retries, B reads Fabrics again before
+RemoveFabric. The old root and fabric ID must identify a single entry for
+the expected participant with a valid, unique fabric index. If that fabric
+has already disappeared, B completes follow-up without issuing RemoveFabric.
 
 ## Official certification scenario mirrors
 
