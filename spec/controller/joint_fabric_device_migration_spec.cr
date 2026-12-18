@@ -118,6 +118,31 @@ private class MigrationCompletionNetworkPort < Migration::NetworkPort
 end
 
 describe Migration do
+  it "requires unambiguous fabric indexes and root-scoped identities for migration and rollback" do
+    root = Matter::Crypto::Key.generate_key_pair.public_key
+    other_root = Matter::Crypto::Key.generate_key_pair.public_key
+    first = Matter::Cluster::OperationalCredentials::Tlv::FabricDescriptor.new(
+      root, 0xFFF1_u16, 0xA100_u64, 0xA201_u64, "A", 1_u8)
+    second = Matter::Cluster::OperationalCredentials::Tlv::FabricDescriptor.new(
+      other_root, 0xFFF2_u16, first.fabric_id, 0xB201_u64, "B", 2_u8)
+    Migration::NetworkPort.validate_fabric_list!([first, second])
+    Migration::NetworkPort.validate_fabric_list!([second])
+    expect_raises(Matter::AuthenticationError, /empty/) do
+      Migration::NetworkPort.validate_fabric_list!([] of Matter::Cluster::OperationalCredentials::Tlv::FabricDescriptor)
+    end
+    [0_u8, 255_u8, first.fabric_index].each do |index|
+      second.fabric_index = index
+      expect_raises(Matter::AuthenticationError, /index/) do
+        Migration::NetworkPort.validate_fabric_list!([first, second])
+      end
+    end
+    second.fabric_index = 2_u8
+    second.root_public_key = first.root_public_key
+    expect_raises(Matter::AuthenticationError, /identity/) do
+      Migration::NetworkPort.validate_fabric_list!([first, second])
+    end
+  end
+
   it "requires both fabric identities and explicit consent" do
     port = MigrationPort.new
     journal = Migration::Journal.new(0xB001_u64, 0xA001_u64,
