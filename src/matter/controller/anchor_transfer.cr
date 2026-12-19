@@ -6,6 +6,7 @@ require "../cluster/operational_credentials"
 require "./certificate_util"
 require "./im_client"
 require "./joint_commissioning"
+require "./joint_fabric_removal"
 require "./pairing/case_pairing"
 
 module Matter
@@ -724,18 +725,8 @@ module Matter
           data = report.attribute_reports.try(&.find(&.attribute_data)).try(&.attribute_data).try(&.data)
           raise Matter::ProtocolError.new("Participant Fabrics read omitted data") unless data
           descriptors = Array(Cluster::OperationalCredentials::Tlv::FabricDescriptor).from_tlv(data.to_slice)
-          matches = descriptors.select do |descriptor|
-            descriptor.fabric_id == @old_fabric_id &&
-              descriptor.root_public_key == @old_root_public_key
-          end
-          return if matches.empty?
-          old = matches.first
-          unless matches.size == 1 && old.node_id == @target_node_id &&
-                 Fabric::MIN_FABRIC_INDEX <= old.fabric_index <= Fabric::MAX_FABRIC_INDEX &&
-                 descriptors.count { |entry| entry.fabric_index == old.fabric_index } == 1
-            raise Matter::AuthenticationError.new("Participant old Anchor fabric identity or index is ambiguous")
-          end
-          old.fabric_index
+          JointFabricRemoval.removal_index(descriptors, @new_anchor_fabric, @target_node_id,
+            @old_fabric_id, @old_root_public_key, @target_node_id)
         end
 
         private def remove_old_fabric(session : Session::SecureContext, index : UInt8) : Nil
