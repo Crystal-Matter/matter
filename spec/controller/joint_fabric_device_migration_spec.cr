@@ -143,6 +143,40 @@ describe Migration do
     end
   end
 
+  it "requires the surviving CASE identity in the same list as the removal target" do
+    anchor = Matter::Controller::JointCommissioning.bootstrap_anchor_fabric(
+      0xA100_u64, 0xA101_u64, 0xFFF1_u16).fabric
+    old = Matter::Controller::JointCommissioning.bootstrap_anchor_fabric(
+      0xB100_u64, 0xB101_u64, 0xFFF2_u16).fabric
+    a = Matter::Cluster::OperationalCredentials::Tlv::FabricDescriptor.new(
+      anchor.root_public_key, anchor.admin_vendor_id, anchor.fabric_id, 0xA201_u64, "A", 1_u8)
+    b = Matter::Cluster::OperationalCredentials::Tlv::FabricDescriptor.new(
+      old.root_public_key, old.admin_vendor_id, old.fabric_id, 0xB201_u64, "B", 2_u8)
+    migration = ->(entries : Array(Matter::Cluster::OperationalCredentials::Tlv::FabricDescriptor)) {
+      Migration::NetworkPort.removal_index(entries, anchor, 0xA201_u64, old, 0xB201_u64)
+    }
+    migration.call([b, a]).should eq(b.fabric_index)
+    migration.call([a]).should be_nil
+    expect_raises(Matter::AuthenticationError, /surviving/) do
+      Migration::NetworkPort.removal_index([a], anchor, a.node_id, anchor, a.node_id)
+    end
+    expect_raises(Matter::AuthenticationError, /index/) { migration.call([a, b, b]) }
+    Migration::NetworkPort.removal_index([b, a], old, b.node_id, anchor, a.node_id).should eq(a.fabric_index)
+    expect_raises(Matter::AuthenticationError, /surviving/) { migration.call([b]) }
+    unrelated = a
+    unrelated.fabric_id = 0xC100_u64
+    expect_raises(Matter::AuthenticationError, /surviving/) { migration.call([unrelated]) }
+    unrelated = a
+    unrelated.root_public_key = old.root_public_key
+    expect_raises(Matter::AuthenticationError, /surviving/) { migration.call([unrelated, b]) }
+    unrelated = a
+    unrelated.node_id = 0xA202_u64
+    expect_raises(Matter::AuthenticationError, /surviving/) { migration.call([unrelated, b]) }
+    expect_raises(Matter::AuthenticationError, /target/) do
+      Migration::NetworkPort.removal_index([unrelated, b], old, b.node_id, anchor, a.node_id)
+    end
+  end
+
   it "requires both fabric identities and explicit consent" do
     port = MigrationPort.new
     journal = Migration::Journal.new(0xB001_u64, 0xA001_u64,
