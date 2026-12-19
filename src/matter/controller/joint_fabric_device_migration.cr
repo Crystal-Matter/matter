@@ -431,20 +431,14 @@ module Matter
 
         def remove_old_fabric! : Nil
           session = case_session(@anchor_fabric, @anchor_node_id, @device_peer)
-          descriptor = fabrics(session, @device_peer).find do |entry|
-            entry.fabric_id == @old_fabric.fabric_id &&
-              entry.root_public_key == @old_fabric.root_public_key &&
-              entry.node_id == @old_node_id
-          end
-          raise Matter::AuthenticationError.new("Selected Fabric B is absent or has a different device Node ID") unless descriptor
+          index = old_removal_index(session) ||
+                  raise Matter::AuthenticationError.new("Selected Fabric B is absent")
           response = ImClient.new(@client, @timeout).invoke(session, @device_peer, Node::ROOT_ENDPOINT_ID,
             Cluster::OperationalCredentials::CLUSTER_ID,
             Cluster::OperationalCredentials::CMD_REMOVE_FABRIC,
-            Cluster::OperationalCredentials::Tlv::RemoveFabricRequest.new(descriptor.fabric_index).to_slice)
+            Cluster::OperationalCredentials::Tlv::RemoveFabricRequest.new(index).to_slice)
           assert_noc_success!(response, "RemoveFabric")
-          if fabrics(session, @device_peer).any? do |entry|
-               entry.fabric_id == @old_fabric.fabric_id && entry.root_public_key == @old_fabric.root_public_key
-             end
+          if old_removal_index(session)
             raise Matter::CommissioningError.new("Fabric B remained installed after RemoveFabric")
           end
           @old_fabric_removed.try(&.call)
@@ -480,16 +474,11 @@ module Matter
             @anchor_node_removed.try(&.call)
           end
           session = case_session(@old_fabric, @old_node_id, @device_peer)
-          descriptor = fabrics(session, @device_peer).find do |entry|
-            entry.fabric_id == @anchor_fabric.fabric_id &&
-              entry.root_public_key == @anchor_fabric.root_public_key &&
-              entry.node_id == @anchor_node_id
-          end
-          if descriptor
+          if index = anchor_removal_index(session)
             response = ImClient.new(@client, @timeout).invoke(session, @device_peer, Node::ROOT_ENDPOINT_ID,
               Cluster::OperationalCredentials::CLUSTER_ID,
               Cluster::OperationalCredentials::CMD_REMOVE_FABRIC,
-              Cluster::OperationalCredentials::Tlv::RemoveFabricRequest.new(descriptor.fabric_index).to_slice)
+              Cluster::OperationalCredentials::Tlv::RemoveFabricRequest.new(index).to_slice)
             assert_noc_success!(response, "Anchor RemoveFabric")
             @anchor_fabric_removed.try(&.call)
           end
@@ -532,10 +521,7 @@ module Matter
 
         def old_fabric_absent? : Bool
           session = case_session(@anchor_fabric, @anchor_node_id, @device_peer)
-          !fabrics(session, @device_peer).any? do |entry|
-            entry.fabric_id == @old_fabric.fabric_id &&
-              entry.root_public_key == @old_fabric.root_public_key
-          end
+          old_removal_index(session).nil?
         end
 
         def verify_postcondition!(stage : Stage) : Nil
@@ -582,10 +568,7 @@ module Matter
           when Stage::RolledBack
             require_old_fabric_present!
             session = case_session(@old_fabric, @old_node_id, @device_peer)
-            if fabrics(session, @device_peer).any? do |entry|
-                 entry.fabric_id == @anchor_fabric.fabric_id &&
-                 entry.root_public_key == @anchor_fabric.root_public_key
-               end
+            if anchor_removal_index(session)
               raise Matter::CommissioningError.new("Anchor fabric remains installed after rollback")
             end
             anchor_session = case_session(@anchor_fabric, @anchor_datastore_node_id, @anchor_datastore_peer)
@@ -772,16 +755,54 @@ module Matter
           session
         end
 
+        private def old_removal_index(session : Session::SecureContext) : UInt8?
+          NetworkPort.removal_index(read_fabric_list(session, @device_peer), @anchor_fabric, @anchor_node_id, @old_fabric, @old_node_id)
+        end
+
+        private def anchor_removal_index(session : Session::SecureContext) : UInt8?
+          NetworkPort.removal_index(read_fabric_list(session, @device_peer), @old_fabric, @old_node_id, @anchor_fabric, @anchor_node_id)
+        end
+
+        # A separate successful CASE exchange cannot prove that this particular
+        # Fabrics report still includes the identity we intend to keep.
+        def self.removal_index(descriptors : Array(Cluster::OperationalCredentials::Tlv::FabricDescriptor),
+                               survivor : FabricInfo, survivor_node_id : UInt64,
+                               target : FabricInfo, target_node_id : UInt64) : UInt8?
+          validate_fabric_list!(descriptors)
+          if survivor.fabric_id == target.fabric_id && survivor.root_public_key == target.root_public_key
+            raise Matter::AuthenticationError.new("Removal target is the surviving fabric")
+          end
+          unless descriptors.any? do |entry|
+                   entry.fabric_id == survivor.fabric_id && entry.root_public_key == survivor.root_public_key &&
+                   entry.node_id == survivor_node_id
+                 end
+            raise Matter::AuthenticationError.new("Device did not report the surviving CASE fabric identity")
+          end
+          target_entry = descriptors.find do |entry|
+            entry.fabric_id == target.fabric_id && entry.root_public_key == target.root_public_key
+          end
+          return unless target_entry
+          unless target_entry.node_id == target_node_id
+            raise Matter::AuthenticationError.new("Removal target has a different device Node ID")
+          end
+          target_entry.fabric_index
+        end
+
         private def fabrics(session : Session::SecureContext,
                             peer : Socket::IPAddress) : Array(Cluster::OperationalCredentials::Tlv::FabricDescriptor)
+          descriptors = read_fabric_list(session, peer)
+          NetworkPort.validate_fabric_list!(descriptors)
+          descriptors
+        end
+
+        private def read_fabric_list(session : Session::SecureContext,
+                                     peer : Socket::IPAddress) : Array(Cluster::OperationalCredentials::Tlv::FabricDescriptor)
           report = ImClient.new(@client, @timeout).read_attribute(session, peer, Node::ROOT_ENDPOINT_ID,
             Cluster::OperationalCredentials::CLUSTER_ID,
             Cluster::OperationalCredentials::ATTR_FABRICS, fabric_filtered: false)
           data = report.attribute_reports.try(&.find(&.attribute_data)).try(&.attribute_data).try(&.data) ||
                  raise Matter::ProtocolError.new("OperationalCredentials Fabrics read omitted data")
-          descriptors = Array(Cluster::OperationalCredentials::Tlv::FabricDescriptor).from_tlv(data.to_slice)
-          NetworkPort.validate_fabric_list!(descriptors)
-          descriptors
+          Array(Cluster::OperationalCredentials::Tlv::FabricDescriptor).from_tlv(data.to_slice)
         end
 
         # A CASE peer must have at least its own fabric. RemoveFabric addresses

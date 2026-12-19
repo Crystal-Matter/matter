@@ -501,7 +501,9 @@ blocked removal for operator reconciliation.
   Migration and rollback reject empty Fabrics lists, reserved or duplicate
   fabric indexes, and repeated root and fabric ID pairs before selecting a
   removal target or accepting evidence of removal. Different roots may use
-  the same fabric ID.
+  the same fabric ID. The same report must include the surviving fabric's
+  root, fabric ID and device Node ID. A list containing only unrelated
+  fabrics cannot confirm removal, even after a successful CASE exchange.
   Rollback is available before B removal. An
   interrupted rollback can be resumed explicitly: authenticated reads check
   whether each A NodeList and device fabric removal took effect before issuing
