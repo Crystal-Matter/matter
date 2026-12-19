@@ -10,6 +10,7 @@ on:
       - e2e/spec/joint_fabric_two_jfa_spec.cr
       - e2e/spec/fabric_sync_bridge_spec.cr
       - examples/support/joint_fabric_administrator_device.cr
+      - src/matter/controller/joint_fabric_removal.cr
       - src/matter/controller/joint_fabric_device_migration.cr
 
 jobs:
