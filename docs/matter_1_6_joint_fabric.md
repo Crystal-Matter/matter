@@ -733,7 +733,9 @@ RemoveFabric. The old root and fabric ID must identify a single entry for
 the expected participant with a valid, unique fabric index. The same list
 must identify the participant on B's fabric by root, fabric ID and Node ID.
 Only then can B treat an absent old fabric as completed follow-up without
-issuing RemoveFabric.
+issuing RemoveFabric. After a successful RemoveFabric response, B reads
+Fabrics again over CASE. The journal stays at `RemovingOld` until that
+read confirms the old fabric is absent and the new identity still matches.
 
 ## Official certification scenario mirrors
 
