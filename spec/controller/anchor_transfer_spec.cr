@@ -1973,7 +1973,59 @@ describe Matter::Controller::AnchorTransfer::RotationMigration do
   end
 end
 
+private alias FollowUp = Matter::Controller::AnchorTransfer::AdministratorFollowUp
+
+private def follow_up_journal(old_fabric : Matter::Controller::FabricInfo, new_fabric : Matter::Controller::FabricInfo,
+                              stage : FollowUp::Stage, pending : Bytes? = nil) : FollowUp::Journal
+  journal = FollowUp::Journal.new(0x300_u64)
+  journal.bind_fabrics!(old_fabric.fabric_id, old_fabric.root_public_key, new_fabric)
+  journal.stage = stage
+  journal.pending_icac = pending
+  journal
+end
+
 describe Matter::Controller::AnchorTransfer::AdministratorFollowUp do
+  it "pins both fabric identities through journal copies and restart" do
+    old = Matter::Controller::JointCommissioning.bootstrap_anchor_fabric(
+      0x4321_u64, 0x100_u64, 0xFFF1_u16).fabric
+    anchor = Matter::Controller::JointCommissioning.bootstrap_anchor_fabric(
+      0x1234_u64, 0x200_u64, 0xFFF2_u16).fabric
+    replacement = Matter::Controller::JointCommissioning.bootstrap_anchor_fabric(
+      anchor.fabric_id, anchor.controller_node_id, anchor.admin_vendor_id).fabric
+
+    FollowUp::Stage.values.each do |stage|
+      journal = follow_up_journal(old, anchor, stage)
+      restored = FollowUp::Journal.from_document(journal.detached_copy.to_document)
+      restored.bind_fabrics!(old.fabric_id, old.root_public_key, anchor)
+      expect_raises(Matter::AuthenticationError) { restored.bind_fabrics!(old.fabric_id, anchor.root_public_key, anchor) }
+      expect_raises(Matter::AuthenticationError) { restored.bind_fabrics!(0x4322_u64, old.root_public_key, anchor) }
+      expect_raises(Matter::AuthenticationError) { restored.bind_fabrics!(old.fabric_id, old.root_public_key, replacement) }
+      restored.stage.should eq(stage)
+    end
+
+    legacy = FollowUp::Journal.new(0x300_u64, FollowUp::Stage::RemovingOld)
+    expect_raises(Matter::AuthenticationError) { legacy.bind_fabrics!(old.fabric_id, old.root_public_key, anchor) }
+  end
+
+  it "rejects a resumed removal on a different source fabric before opening CASE" do
+    old = Matter::Controller::JointCommissioning.bootstrap_anchor_fabric(
+      0x4321_u64, 0x100_u64, 0xFFF1_u16).fabric
+    anchor = Matter::Controller::JointCommissioning.bootstrap_anchor_fabric(
+      0x1234_u64, 0x200_u64, 0xFFF2_u16).fabric
+    journal = follow_up_journal(old, anchor, FollowUp::Stage::RemovingOld)
+    im = FakeFollowUpImClient.new(old.fabric_id, old.root_public_key, anchor)
+    client = Matter::Controller::Client.new
+    expect_raises(Matter::AuthenticationError, /Participant fabrics/) do
+      FollowUp.new(client, im, Socket::IPAddress.new("127.0.0.1", 5540),
+        journal.target_node_id, anchor, 0x4322_u64, old.root_public_key,
+        1_u16, Matter::Crypto::Key.generate_key_pair.public_key, 3_u64,
+        ->(_state : FollowUp::Journal) { nil }, journal)
+    end
+    im.commands.should be_empty
+  ensure
+    client.try(&.close)
+  end
+
   it "rejects a CASE peer without Administrator CAT before endpoint discovery" do
     new_fabric = Matter::Controller::JointCommissioning.bootstrap_anchor_fabric(
       0x1234_u64, 0x200_u64, 0xFFF2_u16).fabric
@@ -2039,9 +2091,7 @@ describe Matter::Controller::AnchorTransfer::AdministratorFollowUp do
     im = FakeFollowUpImClient.new(old_fabric.fabric_id, old_fabric.root_public_key, new_fabric)
     client = Matter::Controller::Client.new
     pending_icac = Bytes[0x01, 0x02, 0x03]
-    journal = Matter::Controller::AnchorTransfer::AdministratorFollowUp::Journal.new(
-      0x300_u64, Matter::Controller::AnchorTransfer::AdministratorFollowUp::Stage::CrossSigning,
-      pending_icac)
+    journal = follow_up_journal(old_fabric, new_fabric, FollowUp::Stage::CrossSigning, pending_icac)
     runner = Matter::Controller::AnchorTransfer::AdministratorFollowUp.new(
       client, im, Socket::IPAddress.new("127.0.0.1", 5540), 0x300_u64,
       new_fabric, old_fabric.fabric_id, old_fabric.root_public_key,
@@ -2066,8 +2116,7 @@ describe Matter::Controller::AnchorTransfer::AdministratorFollowUp do
       0x4321_u64, 0x100_u64, 0xFFF1_u16).fabric
     im = FakeFollowUpImClient.new(old_fabric.fabric_id, old_fabric.root_public_key, new_fabric)
     client = Matter::Controller::Client.new
-    journal = Matter::Controller::AnchorTransfer::AdministratorFollowUp::Journal.new(
-      0x300_u64, Matter::Controller::AnchorTransfer::AdministratorFollowUp::Stage::CrossSigning)
+    journal = follow_up_journal(old_fabric, new_fabric, FollowUp::Stage::CrossSigning)
     durable = journal.detached_copy
     fail_save = true
     runner = Matter::Controller::AnchorTransfer::AdministratorFollowUp.new(
@@ -2139,8 +2188,7 @@ describe Matter::Controller::AnchorTransfer::AdministratorFollowUp do
     icac = Matter::Crypto::MatterCertificate::Builder.intermediate(
       peer_key.public_key, new_fabric.fabric_id, 3_u64,
       new_fabric.certificate_authority_key, 1_u64, Bytes[1], crypto)
-    journal = Matter::Controller::AnchorTransfer::AdministratorFollowUp::Journal.new(
-      0x300_u64, Matter::Controller::AnchorTransfer::AdministratorFollowUp::Stage::CrossSigning, icac)
+    journal = follow_up_journal(old_fabric, new_fabric, FollowUp::Stage::CrossSigning, icac)
     restored = Matter::Controller::AnchorTransfer::AdministratorFollowUp::Journal.from_document(journal.to_document)
     committed = nil.as(Bytes?)
     im = FakeFollowUpImClient.new(old_fabric.fabric_id, old_fabric.root_public_key, new_fabric)
@@ -2172,8 +2220,7 @@ describe Matter::Controller::AnchorTransfer::AdministratorFollowUp do
     icac = Matter::Crypto::MatterCertificate::Builder.intermediate(
       peer_key.public_key, bootstrap.fabric.fabric_id, 3_u64,
       bootstrap.fabric.certificate_authority_key, 1_u64, Bytes[1], crypto)
-    journal = Matter::Controller::AnchorTransfer::AdministratorFollowUp::Journal.new(
-      0x300_u64, Matter::Controller::AnchorTransfer::AdministratorFollowUp::Stage::CrossSigning, icac)
+    journal = follow_up_journal(old_fabric, bootstrap.fabric, FollowUp::Stage::CrossSigning, icac)
     saved = false
     im = FakeFollowUpImClient.new(old_fabric.fabric_id, old_fabric.root_public_key, bootstrap.fabric)
     client = Matter::Controller::Client.new
@@ -2354,7 +2401,7 @@ describe Matter::Controller::AnchorTransfer::AdministratorFollowUp do
     im = FakeFollowUpImClient.new(old_fabric.fabric_id, old_fabric.root_public_key, new_fabric)
     client = Matter::Controller::Client.new
     session = authenticated_follow_up_session
-    journal = Matter::Controller::AnchorTransfer::AdministratorFollowUp::Journal.new(0x300_u64, Matter::Controller::AnchorTransfer::AdministratorFollowUp::Stage::RemovingOld)
+    journal = follow_up_journal(old_fabric, new_fabric, FollowUp::Stage::RemovingOld)
     saved = [] of Matter::Controller::AnchorTransfer::AdministratorFollowUp::Stage
     notified = false
     runner = Matter::Controller::AnchorTransfer::AdministratorFollowUp.new(client, im, Socket::IPAddress.new("127.0.0.1", 5540),
@@ -2390,7 +2437,7 @@ describe Matter::Controller::AnchorTransfer::AdministratorFollowUp do
     im = FakeFollowUpImClient.new(old_fabric.fabric_id, old_fabric.root_public_key, new_fabric)
     client = Matter::Controller::Client.new
     session = authenticated_follow_up_session
-    journal = Matter::Controller::AnchorTransfer::AdministratorFollowUp::Journal.new(0x300_u64, Matter::Controller::AnchorTransfer::AdministratorFollowUp::Stage::RemovingOld)
+    journal = follow_up_journal(old_fabric, new_fabric, FollowUp::Stage::RemovingOld)
     saved = [] of Matter::Controller::AnchorTransfer::AdministratorFollowUp::Stage
     runner = Matter::Controller::AnchorTransfer::AdministratorFollowUp.new(client, im, Socket::IPAddress.new("127.0.0.1", 5540),
       0x300_u64, new_fabric, old_fabric.fabric_id, old_fabric.root_public_key,
