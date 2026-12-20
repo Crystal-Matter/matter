@@ -685,6 +685,9 @@ module Matter
             end
             advance(Stage::RemovingOld) unless @journal.stage.removing_old?
             remove_old_fabric(session, old_index)
+            if find_old_fabric(session)
+              raise Matter::CommissioningError.new("Old Anchor fabric remained installed after RemoveFabric")
+            end
             @after_old_fabric_removed.try(&.call)
             advance(Stage::Completed)
           end
