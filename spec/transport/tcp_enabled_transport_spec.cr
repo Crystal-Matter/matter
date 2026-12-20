@@ -88,7 +88,7 @@ describe TcpTransport do
     transport = TcpTransportWithExcludedUdpRangeSpec.new(port: 0)
     begin
       transport.start
-      transport.rejected_listener.not_nil!.closed?.should be_true
+      transport.rejected_listener.try(&.closed?).should eq(true)
       transport.socket.local_address.port.should eq(transport.port)
       client = TCPSocket.new("::1", transport.port)
       client.close
