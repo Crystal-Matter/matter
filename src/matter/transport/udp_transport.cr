@@ -188,8 +188,12 @@ module Matter
         replacement = UDPSocket.new(Socket::Family::INET6)
         begin
           replacement.ipv6_only = false
-          replacement.reuse_address = true
-          replacement.reuse_port = true
+          # A TCP-selected port may already belong to another UDP transport.
+          # Do not share its datagrams when trying that explicit candidate.
+          if port.zero?
+            replacement.reuse_address = true
+            replacement.reuse_port = true
+          end
           replacement.bind("::", port)
           replacement.read_timeout = RECEIVE_TIMEOUT
           @joined_groups.each { |address| replacement.join_group(address) }

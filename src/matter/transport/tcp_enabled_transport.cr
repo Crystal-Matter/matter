@@ -120,11 +120,21 @@ module Matter
       end
 
       private def reserve_ephemeral_port_pair : TCPServer
-        EPHEMERAL_BIND_ATTEMPTS.times do
-          # TCP and UDP ephemeral allocations can have different exclusions.
-          # Select the UDP port first, then try to bind TCP to that port.
-          rebind_ephemeral_port(0)
-          return listen_tcp(port)
+        EPHEMERAL_BIND_ATTEMPTS.times do |attempt|
+          # The two allocators can walk different excluded port ranges.
+          if attempt.even?
+            rebind_ephemeral_port(0)
+            return listen_tcp(port)
+          end
+
+          server = listen_tcp(0)
+          begin
+            rebind_ephemeral_port(server.local_address.port)
+            return server
+          rescue ex
+            server.close unless server.closed?
+            raise ex
+          end
         rescue Socket::BindError
           next
         end

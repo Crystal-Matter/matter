@@ -39,6 +39,24 @@ private class TcpTransportWithInitialBindFailureSpec < TcpTransport
   end
 end
 
+private class TcpTransportWithExcludedUdpRangeSpec < TcpTransport
+  getter rejected_listener : TCPServer?
+
+  protected def listen_tcp(port : Int32) : TCPServer
+    raise Socket::BindError.new("UDP-selected port excluded for TCP") unless port.zero?
+    server = super(port)
+    @rejected_listener ||= server
+    server
+  end
+
+  protected def rebind_ephemeral_port(port : Int32) : Nil
+    if !port.zero? && @rejected_listener.try(&.closed?) == false
+      raise Socket::BindError.new("First TCP-selected port excluded for UDP")
+    end
+    super(port)
+  end
+end
+
 private def tcp_test_message(exchange_id : UInt16, message_id : UInt32 = 1_u32) : Codec::Message
   packet = Codec::PacketHeader.new(
     session_id: 0_u16, session_type: Codec::SessionType::Unicast,
@@ -58,6 +76,19 @@ describe TcpTransport do
     begin
       transport.start
       transport.injected_bind_failures.should eq(1)
+      transport.socket.local_address.port.should eq(transport.port)
+      client = TCPSocket.new("::1", transport.port)
+      client.close
+    ensure
+      transport.close
+    end
+  end
+
+  it "tries TCP-selected ports and closes a listener rejected by UDP" do
+    transport = TcpTransportWithExcludedUdpRangeSpec.new(port: 0)
+    begin
+      transport.start
+      transport.rejected_listener.not_nil!.closed?.should be_true
       transport.socket.local_address.port.should eq(transport.port)
       client = TCPSocket.new("::1", transport.port)
       client.close
