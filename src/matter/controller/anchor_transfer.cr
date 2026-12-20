@@ -568,12 +568,34 @@ module Matter
           property stage : Stage
           property pending_icac : Bytes?
 
+          @old_fabric_id : UInt64? = nil
+          @old_root : Bytes? = nil
+          @new_fabric_id : UInt64? = nil
+          @new_root : Bytes? = nil
+
           def initialize(@target_node_id : UInt64, @stage : Stage = Stage::Ready,
-                         @pending_icac : Bytes? = nil)
+                         @pending_icac : Bytes? = nil, @old_fabric_id : UInt64? = nil,
+                         @old_root : Bytes? = nil, @new_fabric_id : UInt64? = nil,
+                         @new_root : Bytes? = nil)
+          end
+
+          # Node IDs can recur on unrelated fabrics. Never infer the pair
+          # from a retry after the first cross-sign request has been saved.
+          def bind_fabrics!(old_id : UInt64, old_root : Bytes, anchor : FabricInfo) : Nil
+            if @stage.ready? && @old_fabric_id.nil? && @old_root.nil? && @new_fabric_id.nil? && @new_root.nil?
+              @old_fabric_id = old_id
+              @old_root = old_root.dup
+              @new_fabric_id = anchor.fabric_id
+              @new_root = anchor.root_public_key.dup
+            elsif @old_fabric_id != old_id || @old_root != old_root ||
+                  @new_fabric_id != anchor.fabric_id || @new_root != anchor.root_public_key
+              raise Matter::AuthenticationError.new("Participant fabrics differ from follow-up journal")
+            end
           end
 
           def detached_copy : Journal
-            Journal.new(@target_node_id, @stage, @pending_icac.try(&.dup))
+            Journal.new(@target_node_id, @stage, @pending_icac.try(&.dup),
+              @old_fabric_id, @old_root.try(&.dup), @new_fabric_id, @new_root.try(&.dup))
           end
         end
 
@@ -609,6 +631,7 @@ module Matter
              @new_anchor_fabric.root_public_key == @old_root_public_key
             raise Matter::ConfigurationError.new("New and old Anchor fabrics are the same")
           end
+          @journal.bind_fabrics!(@old_fabric_id, @old_root_public_key, @new_anchor_fabric)
         end
 
         def run : Nil

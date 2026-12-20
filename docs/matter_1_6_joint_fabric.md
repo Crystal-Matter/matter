@@ -706,6 +706,11 @@ root across promotion, when its NOC and CATs change. An embedding host must prov
 authenticated and durable witness channel before it can reconcile
 `Completing`; when the channel or witness is unavailable, recovery fails closed.
 
+Each participant follow-up journal records both fabric IDs and root public
+keys before cross-signing. A retry must match that pair and the participant
+node ID, even when the saved stage is `Completed`. Older journals past
+`Ready` without fabric evidence need host reconciliation before resuming.
+
 The three-JFA Docker scenario also interrupts C's follow-up after C durably
 commits its cross-signed ICAC and B flushes that ICAC into its Administrator
 list, but before B records `CrossSigned`. B restarts at `CrossSigning` and

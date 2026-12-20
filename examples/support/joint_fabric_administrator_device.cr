@@ -2621,6 +2621,10 @@ module MatterJointFabricAdministrator
                   else
                     Matter::Controller::AnchorTransfer::AdministratorFollowUp::Journal.new(admin.node_id)
                   end
+        unless journal.target_node_id == admin.node_id
+          raise Matter::AuthenticationError.new("Participant differs from follow-up journal")
+        end
+        journal.bind_fabrics!(old_fabric.fabric_id, old_fabric.root_public_key, identity)
         next if journal.stage.completed?
         icac_id = Matter::Crypto::MatterCertificate.from_slice(admin.icac).subject.icac_id ||
                   raise Matter::ConfigurationError.new("Administrator ICAC ID missing")
