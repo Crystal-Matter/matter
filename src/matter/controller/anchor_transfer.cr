@@ -572,11 +572,12 @@ module Matter
           @old_root : Bytes? = nil
           @new_fabric_id : UInt64? = nil
           @new_root : Bytes? = nil
+          @administrator_endpoint : UInt16? = nil
 
           def initialize(@target_node_id : UInt64, @stage : Stage = Stage::Ready,
                          @pending_icac : Bytes? = nil, @old_fabric_id : UInt64? = nil,
                          @old_root : Bytes? = nil, @new_fabric_id : UInt64? = nil,
-                         @new_root : Bytes? = nil)
+                         @new_root : Bytes? = nil, @administrator_endpoint : UInt16? = nil)
           end
 
           # Node IDs can recur on unrelated fabrics. Never infer the pair
@@ -593,9 +594,18 @@ module Matter
             end
           end
 
+          # Discovery on a retry must not redefine the original participant endpoint.
+          def bind_endpoint!(endpoint : UInt16) : Nil
+            if @stage.ready? && @administrator_endpoint.nil?
+              @administrator_endpoint = endpoint
+            elsif @administrator_endpoint != endpoint
+              raise Matter::AuthenticationError.new("Participant JFA endpoint differs from follow-up journal")
+            end
+          end
+
           def detached_copy : Journal
             Journal.new(@target_node_id, @stage, @pending_icac.try(&.dup),
-              @old_fabric_id, @old_root.try(&.dup), @new_fabric_id, @new_root.try(&.dup))
+              @old_fabric_id, @old_root.try(&.dup), @new_fabric_id, @new_root.try(&.dup), @administrator_endpoint)
           end
         end
 
@@ -632,6 +642,7 @@ module Matter
             raise Matter::ConfigurationError.new("New and old Anchor fabrics are the same")
           end
           @journal.bind_fabrics!(@old_fabric_id, @old_root_public_key, @new_anchor_fabric)
+          @journal.bind_endpoint!(@administrator_endpoint) unless @journal.stage.completed?
         end
 
         def run : Nil
