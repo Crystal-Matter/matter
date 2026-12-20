@@ -710,6 +710,10 @@ Each participant follow-up journal records both fabric IDs and root public
 keys before cross-signing. A retry must match that pair and the participant
 node ID, even when the saved stage is `Completed`. Older journals past
 `Ready` without fabric evidence need host reconciliation before resuming.
+The first cross-sign attempt also saves the participant JFA endpoint.
+An interrupted exchange or removal requires that same endpoint on restart.
+If an older in-progress journal lacks the endpoint, the host must reconcile
+it before retrying.
 
 The three-JFA Docker scenario also interrupts C's follow-up after C durably
 commits its cross-signed ICAC and B flushes that ICAC into its Administrator

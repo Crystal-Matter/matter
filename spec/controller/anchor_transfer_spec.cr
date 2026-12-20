@@ -1979,6 +1979,7 @@ private def follow_up_journal(old_fabric : Matter::Controller::FabricInfo, new_f
                               stage : FollowUp::Stage, pending : Bytes? = nil) : FollowUp::Journal
   journal = FollowUp::Journal.new(0x300_u64)
   journal.bind_fabrics!(old_fabric.fabric_id, old_fabric.root_public_key, new_fabric)
+  journal.bind_endpoint!(1_u16)
   journal.stage = stage
   journal.pending_icac = pending
   journal
@@ -1996,6 +1997,8 @@ describe Matter::Controller::AnchorTransfer::AdministratorFollowUp do
     FollowUp::Stage.values.each do |stage|
       journal = follow_up_journal(old, anchor, stage)
       restored = FollowUp::Journal.from_document(journal.detached_copy.to_document)
+      restored.bind_endpoint!(1_u16)
+      expect_raises(Matter::AuthenticationError) { restored.bind_endpoint!(2_u16) }
       restored.bind_fabrics!(old.fabric_id, old.root_public_key, anchor)
       expect_raises(Matter::AuthenticationError) { restored.bind_fabrics!(old.fabric_id, anchor.root_public_key, anchor) }
       expect_raises(Matter::AuthenticationError) { restored.bind_fabrics!(0x4322_u64, old.root_public_key, anchor) }
@@ -2004,22 +2007,31 @@ describe Matter::Controller::AnchorTransfer::AdministratorFollowUp do
     end
 
     legacy = FollowUp::Journal.new(0x300_u64, FollowUp::Stage::RemovingOld)
+    expect_raises(Matter::AuthenticationError) { legacy.bind_endpoint!(1_u16) }
     expect_raises(Matter::AuthenticationError) { legacy.bind_fabrics!(old.fabric_id, old.root_public_key, anchor) }
   end
 
-  it "rejects a resumed removal on a different source fabric before opening CASE" do
+  it "rejects a resumed removal on a different source fabric or JFA endpoint before opening CASE" do
     old = Matter::Controller::JointCommissioning.bootstrap_anchor_fabric(
       0x4321_u64, 0x100_u64, 0xFFF1_u16).fabric
     anchor = Matter::Controller::JointCommissioning.bootstrap_anchor_fabric(
       0x1234_u64, 0x200_u64, 0xFFF2_u16).fabric
     journal = follow_up_journal(old, anchor, FollowUp::Stage::RemovingOld)
+    restored = FollowUp::Journal.from_document(journal.detached_copy.to_document)
+    restored.bind_endpoint!(1_u16)
     im = FakeFollowUpImClient.new(old.fabric_id, old.root_public_key, anchor)
     client = Matter::Controller::Client.new
     expect_raises(Matter::AuthenticationError, /Participant fabrics/) do
       FollowUp.new(client, im, Socket::IPAddress.new("127.0.0.1", 5540),
         journal.target_node_id, anchor, 0x4322_u64, old.root_public_key,
         1_u16, Matter::Crypto::Key.generate_key_pair.public_key, 3_u64,
-        ->(_state : FollowUp::Journal) { nil }, journal)
+        ->(_state : FollowUp::Journal) { nil }, restored)
+    end
+    expect_raises(Matter::AuthenticationError, /endpoint/) do
+      FollowUp.new(client, im, Socket::IPAddress.new("127.0.0.1", 5540),
+        journal.target_node_id, anchor, old.fabric_id, old.root_public_key,
+        2_u16, Matter::Crypto::Key.generate_key_pair.public_key, 3_u64,
+        ->(_state : FollowUp::Journal) { nil }, restored)
     end
     im.commands.should be_empty
   ensure
