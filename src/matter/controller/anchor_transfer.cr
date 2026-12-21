@@ -735,13 +735,11 @@ module Matter
             raise Matter::ConfigurationError.new("No uncertain cross-sign exchange to reconcile")
           end
           if committed
-            if callback = @on_committed_icac
-              icac = @journal.pending_icac ||
-                     raise Matter::CommissioningError.new("Cross-sign reconciliation lacks the persisted ICAC")
-              JointCommissioning.validate_cross_signed_icac(icac, @new_anchor_fabric,
-                @peer_icac_public_key, @icac_id)
-              callback.call(@target_node_id, icac)
-            end
+            icac = @journal.pending_icac ||
+                   raise Matter::CommissioningError.new("Cross-sign reconciliation lacks the persisted ICAC")
+            JointCommissioning.validate_cross_signed_icac(icac, @new_anchor_fabric,
+              @peer_icac_public_key, @icac_id)
+            @on_committed_icac.try(&.call(@target_node_id, icac.dup))
             completed = @journal.detached_copy
             completed.pending_icac = nil
             completed.stage = Stage::CrossSigned
