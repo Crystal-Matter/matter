@@ -1,10 +1,27 @@
 require "../cluster/operational_credentials"
 require "./state"
+require "./im_client"
 
 module Matter
   module Controller
-    # Shared by device migration, rollback and Anchor participant follow-up.
+    # Shared by device migration, rollback, Anchor transfer and Administrator removal.
     module JointFabricRemoval
+      def self.verify_response!(response : InteractionModel::InvokeResponseMessage, index : UInt8,
+                                name : String = "RemoveFabric") : Nil
+        entry = ImClient.single_invoke_response!(response, name)
+        fields = entry.command_data.try do |command|
+          command.command_fields if command.command_path.command == Cluster::OperationalCredentials::CMD_ADD_NOC_RESPONSE
+        end
+        raise Matter::ProtocolError.new("#{name} omitted response") unless fields
+        result = Cluster::OperationalCredentials::Tlv::TlvNocResponse.from_slice(fields.to_slice)
+        unless result.status_code.ok?
+          raise Matter::CommissioningError.new("#{name} failed: #{result.status_code}")
+        end
+        unless result.fabric_index == index
+          raise Matter::ProtocolError.new("#{name} did not confirm the requested fabric index")
+        end
+      end
+
       # A CASE peer must have at least its own fabric. RemoveFabric addresses
       # a local index, while migration identifies fabrics by root and ID.
       def self.validate_fabric_list!(descriptors : Array(Cluster::OperationalCredentials::Tlv::FabricDescriptor)) : Nil
