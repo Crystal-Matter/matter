@@ -162,7 +162,10 @@ private class FakeRotationImClient < Matter::Controller::ImClient
   property update_index : UInt8? = 3_u8
   property? reject_complete = false
 
-  def initialize(@csr_public_key : Bytes)
+  property? wrong_nonce = false
+  property? invalid_signature = false
+
+  def initialize(@csr_key : Matter::Crypto::Key = Matter::Crypto::Key.generate_key_pair)
     super(Matter::Controller::Client.new)
   end
 
@@ -190,8 +193,11 @@ private class FakeRotationImClient < Matter::Controller::ImClient
     elsif cluster_id == Matter::Cluster::OperationalCredentials::CLUSTER_ID &&
           command_id == Matter::Cluster::OperationalCredentials::CMD_CSR_REQUEST
       response_id = Matter::Cluster::OperationalCredentials::CMD_CSR_REQUEST_RESPONSE
-      der = Bytes[0x30, 0x03, 0x42, 0x00] + @csr_public_key
-      elements = Matter::Cluster::OperationalCredentials::CSRElements.new(der, Bytes.new(32))
+      nonce = Matter::Cluster::OperationalCredentials::Tlv::CsrRequest.from_slice(fields).csr_nonce.dup
+      nonce[0] ^= 1_u8 if wrong_nonce?
+      der = Matter::Crypto::Pkcs10.create(@csr_key, Matter::Crypto::StandardCrypto.new)
+      der[der.size - 1] ^= 1_u8 if invalid_signature?
+      elements = Matter::Cluster::OperationalCredentials::CSRElements.new(der, nonce)
       value = TLV::Any.from_slice(Matter::Cluster::OperationalCredentials::Tlv::CsrResponse.new(
         elements.to_slice, Bytes.empty).to_slice)
     elsif cluster_id == Matter::Cluster::OperationalCredentials::CLUSTER_ID &&
@@ -1638,9 +1644,39 @@ describe Matter::Controller::AnchorTransfer::Workflow do
 end
 
 describe Matter::Controller::AnchorTransfer::AdministratorRotation do
+  it "disarms before installing credentials on a CSR nonce or signature mismatch" do
+    bootstrap = Matter::Controller::JointCommissioning.bootstrap_anchor_fabric(
+      0x1234_u64, 0x200_u64, 0xFFF2_u16)
+    client = Matter::Controller::Client.new
+    session = authenticated_follow_up_session
+    [false, true].each do |update|
+      im = FakeRotationImClient.new
+      begin
+        im.wrong_nonce = !update
+        im.invalid_signature = update
+        rotation = Matter::Controller::AnchorTransfer::AdministratorRotation.new(
+          client, im, session, Socket::IPAddress.new("127.0.0.1", 5540), 0x300_u64,
+          bootstrap, 2_u16, 1_u16, existing_fabric: update,
+          existing_fabric_index: update ? 3_u8 : nil)
+
+        expect_raises(Matter::AuthenticationError) { rotation.transition! }
+        im.commands.should eq([
+          Matter::Cluster::GeneralCommissioning::CMD_ARM_FAIL_SAFE,
+          Matter::Cluster::OperationalCredentials::CMD_CSR_REQUEST,
+          Matter::Cluster::GeneralCommissioning::CMD_ARM_FAIL_SAFE,
+        ])
+        im.arm_seconds.should eq([900_u16, 0_u16])
+      ensure
+        im.close
+      end
+    end
+  ensure
+    client.try(&.close)
+  end
+
   it "disarms the old CASE fail-safe when AddNOC is rejected" do
     bootstrap = Matter::Controller::JointCommissioning.bootstrap_anchor_fabric(0x1234_u64, 0x200_u64, 0xFFF2_u16)
-    im = FakeRotationImClient.new(Matter::Crypto::Key.generate_key_pair.public_key)
+    im = FakeRotationImClient.new
     im.reject_noc = true
     client = Matter::Controller::Client.new
     session = Matter::Session::SecureContext.new(session_id: 1_u16, peer_session_id: 1_u16,
@@ -1659,7 +1695,7 @@ describe Matter::Controller::AnchorTransfer::AdministratorRotation do
 
   it "reports a rejected CommissioningComplete response" do
     bootstrap = Matter::Controller::JointCommissioning.bootstrap_anchor_fabric(0x1234_u64, 0x200_u64, 0xFFF2_u16)
-    im = FakeRotationImClient.new(Matter::Crypto::Key.generate_key_pair.public_key)
+    im = FakeRotationImClient.new
     im.reject_complete = true
     client = Matter::Controller::Client.new
     session = Matter::Session::SecureContext.new(session_id: 1_u16, peer_session_id: 1_u16,
@@ -1681,7 +1717,7 @@ describe Matter::Controller::AnchorTransfer::AdministratorRotation do
     bootstrap = Matter::Controller::JointCommissioning.bootstrap_anchor_fabric(
       0x1234_u64, 0x200_u64, 0xFFF2_u16)
     target_key = Matter::Crypto::Key.generate_key_pair
-    im = FakeRotationImClient.new(target_key.public_key)
+    im = FakeRotationImClient.new(target_key)
     client = Matter::Controller::Client.new
     session = Matter::Session::SecureContext.new(session_id: 1_u16, peer_session_id: 1_u16,
       session_type: Matter::Session::SessionType::Unicast,
@@ -1721,7 +1757,7 @@ describe Matter::Controller::AnchorTransfer::AdministratorRotation do
     opened = false
     opener = ->(_fabric : Matter::Controller::FabricInfo, _node : UInt64) { opened = true; session }
     [{false, nil}, {false, 0_u8}, {false, 255_u8}, {true, 1_u8}].each do |existing, index|
-      im = FakeRotationImClient.new(Matter::Crypto::Key.generate_key_pair.public_key)
+      im = FakeRotationImClient.new
       begin
         im.add_index = index
         im.update_index = index
@@ -1744,7 +1780,7 @@ describe Matter::Controller::AnchorTransfer::AdministratorRotation do
   it "updates the candidate's existing Anchor fabric without adding its root again" do
     bootstrap = Matter::Controller::JointCommissioning.bootstrap_anchor_fabric(
       0x1234_u64, 0x200_u64, 0xFFF2_u16)
-    im = FakeRotationImClient.new(Matter::Crypto::Key.generate_key_pair.public_key)
+    im = FakeRotationImClient.new
     client = Matter::Controller::Client.new
     session = Matter::Session::SecureContext.new(session_id: 1_u16, peer_session_id: 1_u16,
       session_type: Matter::Session::SessionType::Unicast,
