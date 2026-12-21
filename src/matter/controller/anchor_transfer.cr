@@ -775,15 +775,7 @@ module Matter
             Cluster::OperationalCredentials::CLUSTER_ID,
             Cluster::OperationalCredentials::CMD_REMOVE_FABRIC,
             Cluster::OperationalCredentials::Tlv::RemoveFabricRequest.new(index).to_slice)
-          entry = ImClient.single_invoke_response!(response, "RemoveFabric")
-          fields = entry.command_data.try do |command|
-            command.command_fields if command.command_path.command == Cluster::OperationalCredentials::CMD_ADD_NOC_RESPONSE
-          end
-          raise Matter::ProtocolError.new("RemoveFabric returned no response") unless fields
-          result = Cluster::OperationalCredentials::Tlv::TlvNocResponse.from_slice(fields.to_slice)
-          unless result.status_code.ok?
-            raise Matter::CommissioningError.new("RemoveFabric of old Anchor failed: #{result.status_code}")
-          end
+          JointFabricRemoval.verify_response!(response, index, "RemoveFabric of old Anchor")
         end
 
         private def arm_fail_safe(session : Session::SecureContext, seconds : UInt16) : Nil

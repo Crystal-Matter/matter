@@ -3,6 +3,7 @@ require "../cluster/joint_fabric_datastore"
 require "../cluster/general_commissioning"
 require "../cluster/operational_credentials"
 require "./im_client"
+require "./joint_fabric_removal"
 require "./vid_verification"
 
 module Matter
@@ -123,15 +124,7 @@ module Matter
             Cluster::OperationalCredentials::CLUSTER_ID,
             Cluster::OperationalCredentials::CMD_REMOVE_FABRIC,
             Cluster::OperationalCredentials::Tlv::RemoveFabricRequest.new(index).to_slice)
-          entry = ImClient.single_invoke_response!(response, "RemoveFabric")
-          fields = entry.command_data.try do |command|
-            command.command_fields if command.command_path.command == Cluster::OperationalCredentials::CMD_ADD_NOC_RESPONSE
-          end
-          raise Matter::ProtocolError.new("RemoveFabric omitted response") unless fields
-          result = Cluster::OperationalCredentials::Tlv::TlvNocResponse.from_slice(fields.to_slice)
-          unless result.status_code.ok?
-            raise Matter::CommissioningError.new("Outgoing Administrator RemoveFabric failed: #{result.status_code}")
-          end
+          JointFabricRemoval.verify_response!(response, index)
           # CredentialService#remove_fabric invokes fabric_forgotten to erase
           # the outgoing Administrator's fabric-scoped data on success.
         end
@@ -162,8 +155,10 @@ module Matter
           data = report.attribute_reports.try(&.find(&.attribute_data)).try(&.attribute_data).try(&.data)
           raise Matter::ProtocolError.new("Outgoing Fabrics read omitted data") unless data
           descriptors = Array(Cluster::OperationalCredentials::Tlv::FabricDescriptor).from_tlv(data.to_slice)
+          JointFabricRemoval.validate_fabric_list!(descriptors)
           descriptor = descriptors.find do |entry|
-            entry.fabric_id == @old_fabric_id && entry.root_public_key == @old_root_public_key
+            entry.fabric_id == @old_fabric_id && entry.root_public_key == @old_root_public_key &&
+              entry.node_id == @outgoing_node_id
           end
           descriptor.try(&.fabric_index) || raise Matter::AuthenticationError.new("Outgoing Administrator is not on the selected Joint Fabric")
         end

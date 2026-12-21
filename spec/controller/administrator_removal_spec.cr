@@ -1,12 +1,17 @@
 require "../spec_helper"
 require "../../src/matter/controller/administrator_removal"
 
-private class WrongRemovalResponseImClient < Matter::Controller::ImClient
+private class RemovalResponseImClient < Matter::Controller::ImClient
+  property descriptor_node_id = 0x300_u64
+  property descriptor_index = 1_u8
+  property response_command = Matter::Cluster::OperationalCredentials::CMD_CSR_REQUEST_RESPONSE
+  property response_index : UInt8? = 1_u8
+
   def read_attribute(session : Matter::Session::SecureContext, peer : Socket::IPAddress,
                      endpoint_id : UInt16, cluster_id : UInt32, attribute_id : UInt32,
                      fabric_filtered : Bool = true) : Matter::InteractionModel::ReportDataMessage
     descriptor = Matter::Cluster::OperationalCredentials::Tlv::FabricDescriptor.new(
-      Bytes[1], 1_u16, 1_u64, 0x300_u64, "outgoing", 1_u8)
+      Bytes[1], 1_u16, 1_u64, @descriptor_node_id, "outgoing", @descriptor_index)
     path = Matter::InteractionModel::AttributePath.new(endpoint: endpoint_id, cluster: cluster_id,
       attribute: attribute_id)
     data = Matter::InteractionModel::AttributeDataIB.new(path: path,
@@ -20,9 +25,9 @@ private class WrongRemovalResponseImClient < Matter::Controller::ImClient
              endpoint_id : UInt16, cluster_id : UInt32, command_id : UInt32,
              fields : Bytes = Bytes.empty) : Matter::InteractionModel::InvokeResponseMessage
     response = Matter::Cluster::OperationalCredentials::Tlv::TlvNocResponse.new(
-      Matter::Cluster::OperationalCredentials::Tlv::NodeOperationalCertificateStatus::Ok, 1_u8)
+      Matter::Cluster::OperationalCredentials::Tlv::NodeOperationalCertificateStatus::Ok, @response_index)
     path = Matter::InteractionModel::CommandPath.new(endpoint: endpoint_id, cluster: cluster_id,
-      command: Matter::Cluster::OperationalCredentials::CMD_CSR_REQUEST_RESPONSE)
+      command: @response_command)
     data = Matter::InteractionModel::CommandDataIBTlv.new(path, TLV::Any.from_slice(response.to_slice))
     Matter::InteractionModel::InvokeResponseMessage.new(invoke_responses: [
       Matter::InteractionModel::InvokeResponseIB.new(command_data: data),
@@ -1042,19 +1047,33 @@ describe Matter::Controller::AdministratorRemoval::Workflow do
     client.try(&.close)
   end
 
-  it "rejects another response command for outgoing RemoveFabric" do
+  it "requires the outgoing RemoveFabric response to identify the requested fabric" do
     session = Matter::Session::SecureContext.new(
       1_u16, 2_u16, Matter::Session::SessionType::Unicast,
       Bytes.new(16, 1_u8), Bytes.new(16, 2_u8),
       peer_node_id: Matter::DataType::NodeId.new(0x300_u64),
       case_session: true)
     client = Matter::Controller::Client.new
+    im = RemovalResponseImClient.new(client)
     port = Matter::Controller::AdministratorRemoval::ImPort.new(
-      WrongRemovalResponseImClient.new(client), session,
+      im, session,
       Socket::IPAddress.new("127.0.0.1", 5540), 1_u64, Bytes[1], 0x300_u64,
       removal_datastore, -> { nil }, -> { nil }, ->(_node_id : UInt64) { nil })
 
+    im.descriptor_node_id = 0x301_u64
+    expect_raises(Matter::AuthenticationError) { port.remove_outgoing_fabric! }
+    im.descriptor_node_id = 0x300_u64
+    im.descriptor_index = 0_u8
+    expect_raises(Matter::AuthenticationError) { port.remove_outgoing_fabric! }
+    im.descriptor_index = 1_u8
     expect_raises(Matter::ProtocolError, /RemoveFabric omitted response/) { port.remove_outgoing_fabric! }
+    im.response_command = Matter::Cluster::OperationalCredentials::CMD_ADD_NOC_RESPONSE
+    im.response_index = nil
+    expect_raises(Matter::ProtocolError, /fabric index/) { port.remove_outgoing_fabric! }
+    im.response_index = 2_u8
+    expect_raises(Matter::ProtocolError, /fabric index/) { port.remove_outgoing_fabric! }
+    im.response_index = 1_u8
+    port.remove_outgoing_fabric!
   ensure
     client.try(&.close)
   end
