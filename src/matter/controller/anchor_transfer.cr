@@ -398,8 +398,11 @@ module Matter
              @anchor_cat_version == 0_u16
             raise Matter::ConfigurationError.new("Invalid Anchor transfer Administrator identity or CAT version")
           end
-          if @existing_fabric && @existing_fabric_index.nil?
-            raise Matter::ConfigurationError.new("UpdateNOC requires the existing fabric index")
+          if @existing_fabric
+            index = @existing_fabric_index
+            unless index && Fabric::MIN_FABRIC_INDEX <= index <= Fabric::MAX_FABRIC_INDEX
+              raise Matter::ConfigurationError.new("UpdateNOC requires a valid existing fabric index")
+            end
           end
         end
 
@@ -457,8 +460,16 @@ module Matter
                        end
             result = Cluster::OperationalCredentials::Tlv::TlvNocResponse.from_slice(
               command_fields(response, Cluster::OperationalCredentials::CMD_ADD_NOC_RESPONSE))
-            unless result.status_code.ok? && (new_index = result.fabric_index)
+            unless result.status_code.ok?
               raise Matter::CommissioningError.new("Anchor transfer #{@existing_fabric ? "UpdateNOC" : "AddNOC"} failed: #{result.status_code}")
+            end
+
+            new_index = result.fabric_index
+            unless new_index && Fabric::MIN_FABRIC_INDEX <= new_index <= Fabric::MAX_FABRIC_INDEX
+              raise Matter::ProtocolError.new("Anchor transfer NOCResponse omitted a valid fabric index")
+            end
+            if @existing_fabric && new_index != @existing_fabric_index
+              raise Matter::ProtocolError.new("Anchor transfer UpdateNOC changed the existing fabric index")
             end
 
             new_session = if opener = @case_opener

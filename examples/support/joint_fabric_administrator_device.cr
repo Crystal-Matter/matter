@@ -3937,8 +3937,10 @@ module MatterJointFabricAdministrator
       data = report.attribute_reports.try(&.find(&.attribute_data)).try(&.attribute_data).try(&.data) ||
              raise Matter::ProtocolError.new("Administrator Fabrics read omitted data")
       descriptors = Array(Matter::Cluster::OperationalCredentials::Tlv::FabricDescriptor).from_tlv(data.to_slice)
+      Matter::Controller::JointFabricRemoval.validate_fabric_list!(descriptors)
+      peer_node_id = session.peer_node_id.try(&.id)
       descriptor = descriptors.find do |item|
-        item.fabric_id == fabric.fabric_id && item.root_public_key == fabric.root_public_key
+        item.node_id == peer_node_id && item.fabric_id == fabric.fabric_id && item.root_public_key == fabric.root_public_key
       end
       descriptor.try(&.fabric_index) || raise Matter::AuthenticationError.new("Administrator is not on the selected Joint Fabric")
     end
