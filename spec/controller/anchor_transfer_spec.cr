@@ -158,6 +158,8 @@ private class FakeRotationImClient < Matter::Controller::ImClient
   getter update_request : Matter::Cluster::OperationalCredentials::Tlv::UpdateNocRequest?
   getter update_wire : TLV::Any?
   property? reject_noc = false
+  property add_index : UInt8? = 2_u8
+  property update_index : UInt8? = 3_u8
   property? reject_complete = false
 
   def initialize(@csr_public_key : Bytes)
@@ -197,14 +199,14 @@ private class FakeRotationImClient < Matter::Controller::ImClient
       @noc_request = Matter::Cluster::OperationalCredentials::Tlv::AddNocRequest.from_slice(fields)
       response_id = Matter::Cluster::OperationalCredentials::CMD_ADD_NOC_RESPONSE
       status = reject_noc? ? Matter::Cluster::OperationalCredentials::Tlv::NodeOperationalCertificateStatus::InvalidNoc : Matter::Cluster::OperationalCredentials::Tlv::NodeOperationalCertificateStatus::Ok
-      value = TLV::Any.from_slice(Matter::Cluster::OperationalCredentials::Tlv::TlvNocResponse.new(status, 2_u8).to_slice)
+      value = TLV::Any.from_slice(Matter::Cluster::OperationalCredentials::Tlv::TlvNocResponse.new(status, @add_index).to_slice)
     elsif cluster_id == Matter::Cluster::OperationalCredentials::CLUSTER_ID &&
           command_id == Matter::Cluster::OperationalCredentials::CMD_UPDATE_NOC
       @update_wire = TLV::Any.from_slice(fields)
       @update_request = Matter::Cluster::OperationalCredentials::Tlv::UpdateNocRequest.from_slice(fields)
       response_id = Matter::Cluster::OperationalCredentials::CMD_ADD_NOC_RESPONSE
       value = TLV::Any.from_slice(Matter::Cluster::OperationalCredentials::Tlv::TlvNocResponse.new(
-        Matter::Cluster::OperationalCredentials::Tlv::NodeOperationalCertificateStatus::Ok, 1_u8).to_slice)
+        Matter::Cluster::OperationalCredentials::Tlv::NodeOperationalCertificateStatus::Ok, @update_index).to_slice)
     end
     path = Matter::InteractionModel::CommandPath.new(endpoint: endpoint_id, cluster: cluster_id, command: response_id)
     if data = value
@@ -1709,6 +1711,36 @@ describe Matter::Controller::AnchorTransfer::AdministratorRotation do
     client.try(&.close)
   end
 
+  it "disarms before new CASE if the NOC response does not identify the expected fabric" do
+    bootstrap = Matter::Controller::JointCommissioning.bootstrap_anchor_fabric(
+      0x1234_u64, 0x200_u64, 0xFFF2_u16)
+    client = Matter::Controller::Client.new
+    session = Matter::Session::SecureContext.new(session_id: 1_u16, peer_session_id: 1_u16,
+      session_type: Matter::Session::SessionType::Unicast,
+      encryption_key: Bytes.new(16), decryption_key: Bytes.new(16))
+    opened = false
+    opener = ->(_fabric : Matter::Controller::FabricInfo, _node : UInt64) { opened = true; session }
+    [{false, nil}, {false, 0_u8}, {false, 255_u8}, {true, 1_u8}].each do |existing, index|
+      im = FakeRotationImClient.new(Matter::Crypto::Key.generate_key_pair.public_key)
+      begin
+        im.add_index = index
+        im.update_index = index
+        rotation = Matter::Controller::AnchorTransfer::AdministratorRotation.new(
+          client, im, session, Socket::IPAddress.new("127.0.0.1", 5540), 0x300_u64,
+          bootstrap, 2_u16, 2_u16, existing_fabric: existing,
+          existing_fabric_index: existing ? 3_u8 : nil, case_opener: opener)
+
+        expect_raises(Matter::ProtocolError, /fabric index/) { rotation.transition! }
+        im.arm_seconds.should eq([900_u16, 0_u16])
+        opened.should be_false
+      ensure
+        im.close
+      end
+    end
+  ensure
+    client.try(&.close)
+  end
+
   it "updates the candidate's existing Anchor fabric without adding its root again" do
     bootstrap = Matter::Controller::JointCommissioning.bootstrap_anchor_fabric(
       0x1234_u64, 0x200_u64, 0xFFF2_u16)
@@ -1723,7 +1755,7 @@ describe Matter::Controller::AnchorTransfer::AdministratorRotation do
       bootstrap, 2_u16, 2_u16, anchor_target: true,
       existing_fabric: true, existing_fabric_index: 3_u8, case_opener: opener)
 
-    rotation.transition!.should eq(1_u8)
+    rotation.transition!.should eq(3_u8)
     im.commands.should eq([
       Matter::Cluster::GeneralCommissioning::CMD_ARM_FAIL_SAFE,
       Matter::Cluster::OperationalCredentials::CMD_CSR_REQUEST,
