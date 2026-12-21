@@ -724,7 +724,9 @@ C checks its durable B-fabric credential, committed ICAC, JFA endpoint binding,
 role, and cleared fail-safe and credential journal. B checks its durable
 Administrator record and promoted Anchor identity, then authenticates C over
 CASE and compares the result with the pending ICAC and B fabric before saving
-`CrossSigned`. A nonce supplies freshness but does not authenticate the host
+`CrossSigned`. The controller checks the pending ICAC against the participant
+key, ICAC ID and Anchor fabric even when the host omits the Datastore
+callback. A nonce supplies freshness but does not authenticate the host
 channel. An independent JFA without an equivalent trusted host witness must
 remain at `CrossSigning` rather than infer commitment from Matter wire reads.
 The three-JFA scenario also interrupts B after C receives AddICAC but before

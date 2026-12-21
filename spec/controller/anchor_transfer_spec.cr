@@ -2095,6 +2095,39 @@ describe Matter::Controller::AnchorTransfer::AdministratorFollowUp do
     client.try(&.close)
   end
 
+  it "requires matching pending ICAC evidence even without a Datastore callback" do
+    anchor = Matter::Controller::JointCommissioning.bootstrap_anchor_fabric(
+      0x1234_u64, 0x200_u64, 0xFFF2_u16).fabric
+    old = Matter::Controller::JointCommissioning.bootstrap_anchor_fabric(
+      0x4321_u64, 0x100_u64, 0xFFF1_u16).fabric
+    im = FakeFollowUpImClient.new(old.fabric_id, old.root_public_key, anchor)
+    client = Matter::Controller::Client.new
+    wrong_icac = Matter::Crypto::MatterCertificate::Builder.intermediate(
+      im.peer_icac_key.public_key, anchor.fabric_id, 4_u64,
+      anchor.certificate_authority_key, 1_u64, Bytes[1], Matter::Crypto::StandardCrypto.new)
+    saved = [] of FollowUp::Stage
+
+    [nil, wrong_icac].each do |pending|
+      journal = follow_up_journal(old, anchor, FollowUp::Stage::CrossSigning, pending)
+      runner = FollowUp.new(client, im, Socket::IPAddress.new("127.0.0.1", 5540),
+        journal.target_node_id, anchor, old.fabric_id, old.root_public_key,
+        1_u16, im.peer_icac_key.public_key, 3_u64,
+        ->(state : FollowUp::Journal) { saved << state.stage; nil }, journal)
+      if pending
+        expect_raises(Matter::CertificateError, /wrong identity/) { runner.reconcile_cross_sign!(true) }
+      else
+        expect_raises(Matter::CommissioningError, /persisted ICAC/) { runner.reconcile_cross_sign!(true) }
+      end
+      runner.journal.stage.should eq(FollowUp::Stage::CrossSigning)
+      runner.journal.pending_icac.should eq(pending)
+    end
+    saved.should be_empty
+    im.commands.should be_empty
+  ensure
+    im.try(&.close)
+    client.try(&.close)
+  end
+
   it "retains the pending ICAC when saving CrossSigned reconciliation fails" do
     new_fabric = Matter::Controller::JointCommissioning.bootstrap_anchor_fabric(
       0x1234_u64, 0x200_u64, 0xFFF2_u16).fabric
@@ -2102,7 +2135,9 @@ describe Matter::Controller::AnchorTransfer::AdministratorFollowUp do
       0x4321_u64, 0x100_u64, 0xFFF1_u16).fabric
     im = FakeFollowUpImClient.new(old_fabric.fabric_id, old_fabric.root_public_key, new_fabric)
     client = Matter::Controller::Client.new
-    pending_icac = Bytes[0x01, 0x02, 0x03]
+    pending_icac = Matter::Crypto::MatterCertificate::Builder.intermediate(
+      im.peer_icac_key.public_key, new_fabric.fabric_id, 3_u64,
+      new_fabric.certificate_authority_key, 1_u64, Bytes[1], Matter::Crypto::StandardCrypto.new)
     journal = follow_up_journal(old_fabric, new_fabric, FollowUp::Stage::CrossSigning, pending_icac)
     runner = Matter::Controller::AnchorTransfer::AdministratorFollowUp.new(
       client, im, Socket::IPAddress.new("127.0.0.1", 5540), 0x300_u64,
@@ -2232,7 +2267,7 @@ describe Matter::Controller::AnchorTransfer::AdministratorFollowUp do
     icac = Matter::Crypto::MatterCertificate::Builder.intermediate(
       peer_key.public_key, bootstrap.fabric.fabric_id, 3_u64,
       bootstrap.fabric.certificate_authority_key, 1_u64, Bytes[1], crypto)
-    journal = follow_up_journal(old_fabric, bootstrap.fabric, FollowUp::Stage::CrossSigning, icac)
+    journal = follow_up_journal(old_fabric, bootstrap.fabric, FollowUp::Stage::CrossSigning, icac.dup)
     saved = false
     im = FakeFollowUpImClient.new(old_fabric.fabric_id, old_fabric.root_public_key, bootstrap.fabric)
     client = Matter::Controller::Client.new
@@ -2244,7 +2279,8 @@ describe Matter::Controller::AnchorTransfer::AdministratorFollowUp do
         saved = true
         nil
       }, journal, consent: -> { true },
-      on_committed_icac: ->(_node_id : UInt64, _certificate : Bytes) {
+      on_committed_icac: ->(_node_id : UInt64, certificate : Bytes) {
+        certificate.fill(0_u8)
         raise Matter::StorageError.new("Administrator record save failed")
       })
 
