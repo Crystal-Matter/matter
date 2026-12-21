@@ -1,4 +1,5 @@
 require "../node"
+require "../crypto/pkcs10"
 require "../cluster/joint_fabric_administrator"
 require "../cluster/joint_fabric_datastore"
 require "../cluster/general_commissioning"
@@ -423,7 +424,11 @@ module Matter
             csr_fields = command_fields(csr_response, Cluster::OperationalCredentials::CMD_CSR_REQUEST_RESPONSE)
             csr_elements = Cluster::OperationalCredentials::CSRElements.from_slice(
               Cluster::OperationalCredentials::Tlv::CsrResponse.from_slice(csr_fields).nocsr_elements)
+            unless csr_elements.csr_nonce == nonce
+              raise Matter::AuthenticationError.new("Anchor transfer CSR nonce mismatch")
+            end
             public_key = CertificateUtil.extract_uncompressed_public_key_from_csr(csr_elements.csr)
+            Crypto::Pkcs10.verify(csr_elements.csr, public_key, @crypto)
 
             unless @existing_fabric
               root = @bootstrap.fabric.root_cert
