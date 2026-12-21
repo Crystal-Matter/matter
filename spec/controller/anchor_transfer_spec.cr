@@ -238,6 +238,7 @@ private class FakeFollowUpImClient < Matter::Controller::ImClient
   getter peer_icac_key = Matter::Crypto::Key.generate_key_pair
   property? old_present = true
   property? retain_old_after_remove = false
+  property administrator_index_after_remove : UInt8?
   property? new_present = true
   property new_node_id = 0x300_u64
   property old_node_id = 0x300_u64
@@ -309,12 +310,16 @@ private class FakeFollowUpImClient < Matter::Controller::ImClient
       value = TLV::Any.from_slice(Matter::Cluster::JointFabricAdministrator::ICACResponse.new(status).to_slice)
     when {Matter::Cluster::GeneralCommissioning::CLUSTER_ID, Matter::Cluster::GeneralCommissioning::CMD_COMMISSIONING_COMPLETE}
       response_id = Matter::Cluster::GeneralCommissioning::CMD_COMMISSIONING_COMPLETE_RESPONSE
+      @administrator_fabric_index = 3_u8 unless reject_complete?
       status = reject_complete? ? Matter::Commissioning::ErrorCode::NoFailSafe : Matter::Commissioning::ErrorCode::OK
       value = TLV::Any.from_slice(Matter::Cluster::GeneralCommissioning::CommissioningCompleteResponse.new(status).to_slice)
     when {Matter::Cluster::OperationalCredentials::CLUSTER_ID, Matter::Cluster::OperationalCredentials::CMD_REMOVE_FABRIC}
       request = Matter::Cluster::OperationalCredentials::Tlv::RemoveFabricRequest.from_slice(fields)
       request.fabric_index.should eq(1_u8)
       @old_present = false unless retain_old_after_remove?
+      if index = @administrator_index_after_remove
+        @administrator_fabric_index = index
+      end
       response_id = Matter::Cluster::OperationalCredentials::CMD_ADD_NOC_RESPONSE
       response = Matter::Cluster::OperationalCredentials::Tlv::TlvNocResponse.new(
         Matter::Cluster::OperationalCredentials::Tlv::NodeOperationalCertificateStatus::Ok, 1_u8)
@@ -2461,6 +2466,7 @@ describe Matter::Controller::AnchorTransfer::AdministratorFollowUp do
       case_opener: ->(_identity : Matter::Controller::FabricInfo, _node : UInt64) { session },
       endpoint_resolver: ->(_im : Matter::Controller::ImClient, _session : Matter::Session::SecureContext, _peer : Socket::IPAddress) { 1_u16 })
 
+    im.administrator_fabric_index = 3_u8
     im.retain_old_after_remove = true
     expect_raises(Matter::CommissioningError, /remained installed/) { runner.run }
     runner.journal.stage.should eq(Matter::Controller::AnchorTransfer::AdministratorFollowUp::Stage::RemovingOld)
@@ -2505,7 +2511,20 @@ describe Matter::Controller::AnchorTransfer::AdministratorFollowUp do
     im.commands.should be_empty
 
     im.new_node_id = 0x300_u64
+    # Absence alone cannot prove the participant switched its JFA binding.
+    expect_raises(Matter::AuthenticationError, /surviving/) { runner.run }
     im.old_present = true
+    expect_raises(Matter::AuthenticationError, /surviving/) { runner.run }
+    saved.should be_empty
+    im.commands.should be_empty
+
+    im.administrator_fabric_index = 3_u8
+    im.administrator_index_after_remove = 2_u8
+    expect_raises(Matter::AuthenticationError, /surviving/) { runner.run }
+    saved.should be_empty
+    runner.journal.stage.should eq(FollowUp::Stage::RemovingOld)
+
+    im.administrator_fabric_index = 3_u8
     runner.run
 
     im.commands.should eq([Matter::Cluster::OperationalCredentials::CMD_REMOVE_FABRIC])

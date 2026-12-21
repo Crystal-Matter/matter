@@ -760,8 +760,14 @@ module Matter
           data = report.attribute_reports.try(&.find(&.attribute_data)).try(&.attribute_data).try(&.data)
           raise Matter::ProtocolError.new("Participant Fabrics read omitted data") unless data
           descriptors = Array(Cluster::OperationalCredentials::Tlv::FabricDescriptor).from_tlv(data.to_slice)
+          # Before cross-signing the JFA belongs to the old fabric. Afterwards
+          # the endpoint must belong to the fabric we intend to keep.
+          survivor_index = unless @journal.stage.ready?
+            JointCommissioning.read_administrator_fabric_index(
+              @im, session, @peer, @administrator_endpoint)
+          end
           JointFabricRemoval.removal_index(descriptors, @new_anchor_fabric, @target_node_id,
-            @old_fabric_id, @old_root_public_key, @target_node_id)
+            @old_fabric_id, @old_root_public_key, @target_node_id, survivor_index: survivor_index)
         end
 
         private def remove_old_fabric(session : Session::SecureContext, index : UInt8) : Nil
