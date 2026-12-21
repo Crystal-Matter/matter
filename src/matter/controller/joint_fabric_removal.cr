@@ -26,14 +26,15 @@ module Matter
       # Fabrics report still includes the identity we intend to keep.
       def self.removal_index(descriptors : Array(Cluster::OperationalCredentials::Tlv::FabricDescriptor),
                              survivor : FabricInfo, survivor_node_id : UInt64,
-                             target_fabric_id : UInt64, target_root : Bytes, target_node_id : UInt64) : UInt8?
+                             target_fabric_id : UInt64, target_root : Bytes, target_node_id : UInt64,
+                             *, survivor_index : UInt8? = nil) : UInt8?
         validate_fabric_list!(descriptors)
         if survivor.fabric_id == target_fabric_id && survivor.root_public_key == target_root
           raise Matter::AuthenticationError.new("Removal target is the surviving fabric")
         end
         unless descriptors.any? do |entry|
                  entry.fabric_id == survivor.fabric_id && entry.root_public_key == survivor.root_public_key &&
-                 entry.node_id == survivor_node_id
+                 entry.node_id == survivor_node_id && (survivor_index.nil? || entry.fabric_index == survivor_index)
                end
           raise Matter::AuthenticationError.new("Device did not report the surviving CASE fabric identity")
         end

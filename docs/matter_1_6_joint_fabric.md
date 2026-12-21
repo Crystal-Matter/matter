@@ -713,7 +713,10 @@ node ID, even when the saved stage is `Completed`. Older journals past
 The first cross-sign attempt also saves the participant JFA endpoint.
 An interrupted exchange or removal requires that same endpoint on restart.
 If an older in-progress journal lacks the endpoint, the host must reconcile
-it before retrying.
+it before retrying. After cross-signing, the participant's
+`AdministratorFabricIndex` must identify the surviving CASE fabric before
+removal and again before completion, including when a retry finds the old
+fabric already absent.
 
 The three-JFA Docker scenario also interrupts C's follow-up after C durably
 commits its cross-signed ICAC and B flushes that ICAC into its Administrator
