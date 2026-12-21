@@ -7,7 +7,8 @@ private alias TransferStage = Matter::Controller::AnchorTransfer::Stage
 private def authenticated_follow_up_session : Matter::Session::SecureContext
   session = Matter::Session::SecureContext.new(session_id: 1_u16, peer_session_id: 1_u16,
     session_type: Matter::Session::SessionType::Unicast,
-    encryption_key: Bytes.new(16), decryption_key: Bytes.new(16), case_session: true)
+    encryption_key: Bytes.new(16), decryption_key: Bytes.new(16), case_session: true,
+    peer_node_id: Matter::DataType::NodeId.new(0x300_u64))
   session.peer_subject_ids = [Matter::Controller::JointCommissioning.cat_subject(
     Matter::Cluster::JointFabricDatastore::ADMINISTRATOR_CAT, 1_u16)]
   session
@@ -1644,6 +1645,46 @@ describe Matter::Controller::AnchorTransfer::Workflow do
 end
 
 describe Matter::Controller::AnchorTransfer::AdministratorRotation do
+  it "checks the selected CASE peer before arming and again before completing rotation" do
+    bootstrap = Matter::Controller::JointCommissioning.bootstrap_anchor_fabric(
+      0x1234_u64, 0x200_u64, 0xFFF2_u16)
+    client = Matter::Controller::Client.new
+    im = FakeRotationImClient.new
+    original = authenticated_follow_up_session
+    replacement = authenticated_follow_up_session
+    replacement.peer_node_id = Matter::DataType::NodeId.new(0x301_u64)
+    rotation = Matter::Controller::AnchorTransfer::AdministratorRotation.new(
+      client, im, original, Socket::IPAddress.new("127.0.0.1", 5540), 0x300_u64,
+      bootstrap, 2_u16, 1_u16,
+      case_opener: ->(_fabric : Matter::Controller::FabricInfo, _node : UInt64) { replacement })
+
+    original.case_session = false
+    expect_raises(Matter::AuthenticationError, /CASE peer/) { rotation.transition! }
+    original.case_session = true
+    original.peer_node_id = replacement.peer_node_id
+    expect_raises(Matter::AuthenticationError, /CASE peer/) { rotation.transition! }
+    im.commands.should be_empty
+
+    original.peer_node_id = Matter::DataType::NodeId.new(0x300_u64)
+    expect_raises(Matter::AuthenticationError, /CASE peer/) { rotation.transition! }
+    im.arm_seconds.should eq([900_u16, 0_u16])
+    im.commands.should eq([
+      Matter::Cluster::GeneralCommissioning::CMD_ARM_FAIL_SAFE,
+      Matter::Cluster::OperationalCredentials::CMD_CSR_REQUEST,
+      Matter::Cluster::OperationalCredentials::CMD_ADD_TRUSTED_ROOT_CERTIFICATE,
+      Matter::Cluster::OperationalCredentials::CMD_ADD_NOC,
+      Matter::Cluster::GeneralCommissioning::CMD_ARM_FAIL_SAFE,
+    ])
+
+    replacement.peer_node_id = original.peer_node_id
+    replacement.peer_subject_ids = [0x300_u64]
+    expect_raises(Matter::AuthenticationError, /Administrator CAT/) { rotation.transition! }
+    im.arm_seconds.should eq([900_u16, 0_u16, 900_u16, 0_u16])
+  ensure
+    im.try(&.close)
+    client.try(&.close)
+  end
+
   it "disarms before installing credentials on a CSR nonce or signature mismatch" do
     bootstrap = Matter::Controller::JointCommissioning.bootstrap_anchor_fabric(
       0x1234_u64, 0x200_u64, 0xFFF2_u16)
@@ -1679,9 +1720,7 @@ describe Matter::Controller::AnchorTransfer::AdministratorRotation do
     im = FakeRotationImClient.new
     im.reject_noc = true
     client = Matter::Controller::Client.new
-    session = Matter::Session::SecureContext.new(session_id: 1_u16, peer_session_id: 1_u16,
-      session_type: Matter::Session::SessionType::Unicast,
-      encryption_key: Bytes.new(16), decryption_key: Bytes.new(16))
+    session = authenticated_follow_up_session
     rotation = Matter::Controller::AnchorTransfer::AdministratorRotation.new(
       client, im, session, Socket::IPAddress.new("127.0.0.1", 5540), 0x300_u64,
       bootstrap, 2_u16, 1_u16)
@@ -1698,9 +1737,7 @@ describe Matter::Controller::AnchorTransfer::AdministratorRotation do
     im = FakeRotationImClient.new
     im.reject_complete = true
     client = Matter::Controller::Client.new
-    session = Matter::Session::SecureContext.new(session_id: 1_u16, peer_session_id: 1_u16,
-      session_type: Matter::Session::SessionType::Unicast,
-      encryption_key: Bytes.new(16), decryption_key: Bytes.new(16))
+    session = authenticated_follow_up_session
     rotation = Matter::Controller::AnchorTransfer::AdministratorRotation.new(
       client, im, session, Socket::IPAddress.new("127.0.0.1", 5540), 0x300_u64,
       bootstrap, 2_u16, 2_u16, anchor_target: true,
@@ -1719,9 +1756,7 @@ describe Matter::Controller::AnchorTransfer::AdministratorRotation do
     target_key = Matter::Crypto::Key.generate_key_pair
     im = FakeRotationImClient.new(target_key)
     client = Matter::Controller::Client.new
-    session = Matter::Session::SecureContext.new(session_id: 1_u16, peer_session_id: 1_u16,
-      session_type: Matter::Session::SessionType::Unicast,
-      encryption_key: Bytes.new(16), decryption_key: Bytes.new(16))
+    session = authenticated_follow_up_session
     opener = ->(_fabric : Matter::Controller::FabricInfo, _node : UInt64) { session }
     rotation = Matter::Controller::AnchorTransfer::AdministratorRotation.new(
       client, im, session, Socket::IPAddress.new("127.0.0.1", 5540), 0x300_u64,
@@ -1751,9 +1786,7 @@ describe Matter::Controller::AnchorTransfer::AdministratorRotation do
     bootstrap = Matter::Controller::JointCommissioning.bootstrap_anchor_fabric(
       0x1234_u64, 0x200_u64, 0xFFF2_u16)
     client = Matter::Controller::Client.new
-    session = Matter::Session::SecureContext.new(session_id: 1_u16, peer_session_id: 1_u16,
-      session_type: Matter::Session::SessionType::Unicast,
-      encryption_key: Bytes.new(16), decryption_key: Bytes.new(16))
+    session = authenticated_follow_up_session
     opened = false
     opener = ->(_fabric : Matter::Controller::FabricInfo, _node : UInt64) { opened = true; session }
     [{false, nil}, {false, 0_u8}, {false, 255_u8}, {true, 1_u8}].each do |existing, index|
@@ -1782,9 +1815,7 @@ describe Matter::Controller::AnchorTransfer::AdministratorRotation do
       0x1234_u64, 0x200_u64, 0xFFF2_u16)
     im = FakeRotationImClient.new
     client = Matter::Controller::Client.new
-    session = Matter::Session::SecureContext.new(session_id: 1_u16, peer_session_id: 1_u16,
-      session_type: Matter::Session::SessionType::Unicast,
-      encryption_key: Bytes.new(16), decryption_key: Bytes.new(16))
+    session = authenticated_follow_up_session
     opener = ->(_fabric : Matter::Controller::FabricInfo, _node : UInt64) { session }
     rotation = Matter::Controller::AnchorTransfer::AdministratorRotation.new(
       client, im, session, Socket::IPAddress.new("127.0.0.1", 5540), 0x300_u64,
@@ -2111,7 +2142,7 @@ describe Matter::Controller::AnchorTransfer::AdministratorFollowUp do
     client.try(&.close)
   end
 
-  it "rejects a CASE peer without Administrator CAT before endpoint discovery" do
+  it "checks the CASE peer node and Administrator CAT before endpoint discovery" do
     new_fabric = Matter::Controller::JointCommissioning.bootstrap_anchor_fabric(
       0x1234_u64, 0x200_u64, 0xFFF2_u16).fabric
     old_fabric = Matter::Controller::JointCommissioning.bootstrap_anchor_fabric(
@@ -2119,7 +2150,7 @@ describe Matter::Controller::AnchorTransfer::AdministratorFollowUp do
     im = FakeFollowUpImClient.new(old_fabric.fabric_id, old_fabric.root_public_key, new_fabric)
     client = Matter::Controller::Client.new
     session = authenticated_follow_up_session
-    session.peer_subject_ids = [0x300_u64]
+    session.peer_node_id = Matter::DataType::NodeId.new(0x301_u64)
     discovered = false
     runner = Matter::Controller::AnchorTransfer::AdministratorFollowUp.new(
       client, im, Socket::IPAddress.new("127.0.0.1", 5540), 0x300_u64,
@@ -2132,6 +2163,9 @@ describe Matter::Controller::AnchorTransfer::AdministratorFollowUp do
         discovered = true
         1_u16
       })
+    expect_raises(Matter::AuthenticationError, /CASE peer/) { runner.run }
+    session.peer_node_id = Matter::DataType::NodeId.new(0x300_u64)
+    session.peer_subject_ids = [0x300_u64]
     expect_raises(Matter::AuthenticationError, /Administrator CAT/) { runner.run }
     discovered.should be_false
     im.commands.should be_empty

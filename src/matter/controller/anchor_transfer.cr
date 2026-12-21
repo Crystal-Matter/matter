@@ -7,6 +7,7 @@ require "../cluster/operational_credentials"
 require "./certificate_util"
 require "./im_client"
 require "./joint_commissioning"
+require "./joint_fabric_peer_authentication"
 require "./joint_fabric_removal"
 require "./pairing/case_pairing"
 
@@ -411,6 +412,7 @@ module Matter
         # A failed exchange tries to disarm the old CASE fail-safe. Failure to
         # disarm is logged; the original exception remains the recovery signal.
         def transition! : UInt8
+          JointFabricPeerAuthentication.verify_target!(@old_session, @target_node_id)
           armed = false
           completed = false
           begin
@@ -483,6 +485,8 @@ module Matter
                             Pairing::CasePairing.new(@crypto).pair(@client, @peer,
                               @bootstrap.fabric, peer_node_id: @target_node_id)
                           end
+            JointFabricPeerAuthentication.verify_target!(new_session, @target_node_id)
+            JointFabricPeerAuthentication.verify_administrator!(new_session)
             complete_response = @im.invoke(new_session, @peer, Node::ROOT_ENDPOINT_ID,
               Cluster::GeneralCommissioning::CLUSTER_ID,
               Cluster::GeneralCommissioning::CMD_COMMISSIONING_COMPLETE)
@@ -675,6 +679,7 @@ module Matter
                       Pairing::CasePairing.new(@crypto).pair(@client, @peer,
                         @new_anchor_fabric, peer_node_id: @target_node_id)
                     end
+          JointFabricPeerAuthentication.verify_target!(session, @target_node_id)
           JointFabricPeerAuthentication.verify_administrator!(session)
           endpoint = if resolver = @endpoint_resolver
                        resolver.call(@im, session, @peer)
