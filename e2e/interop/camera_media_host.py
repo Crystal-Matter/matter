@@ -114,6 +114,10 @@ async def accept_offer(request):
     # candidates without relying on a public STUN server or NAT hairpinning.
     pc = RTCPeerConnection(configuration=RTCConfiguration(iceServers=[]))
 
+    @pc.on("connectionstatechange")
+    def connection_state_changed():
+        print(f"Session {session_id}: connection {pc.connectionState}", flush=True)
+
     @pc.on("iceconnectionstatechange")
     def ice_state_changed():
         print(f"Session {session_id}: ICE {pc.iceConnectionState}", flush=True)

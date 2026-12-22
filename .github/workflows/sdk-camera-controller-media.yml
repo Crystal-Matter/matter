@@ -46,7 +46,9 @@ jobs:
       - name: Install synthetic WebRTC media host
         run: |
           python3 -m venv /tmp/sdk-camera-media-venv
-          /tmp/sdk-camera-media-venv/bin/pip install aiortc==1.14.0 aiohttp==3.13.2
+          # Reproduce the DTLS/SRTP stack used by the SDK video and Opus fixture.
+          /tmp/sdk-camera-media-venv/bin/pip install aiortc==1.14.0 aiohttp==3.13.2 \
+            cryptography==50.0.2 pyopenssl==26.4.0 pylibsrtp==1.1.0
       - name: Build Crystal Camera media fixture
         run: |
           mkdir -p tmp/interop-sdk-camera
