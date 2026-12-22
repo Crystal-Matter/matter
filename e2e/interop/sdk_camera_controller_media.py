@@ -122,6 +122,8 @@ def run(args):
         controller.expect(r"Handle VideoStreamAllocateResponse command", 90, liveview)
         controller.expect(r"WebRTCProviderClient::HandleProvideOfferResponse", 90, liveview)
         controller.expect(r"WebRTCManager::HandleAnswer", 90, liveview)
+        # Keep the SDK PTY writable while the decoder runs.
+        controller.start_background_drain()
         count, luminance = wait_for_frames(host, decoder, frames)
         print(f"PASS: SDK Camera Controller decoded {count} H.264 frames at "
               f"640x480, changing luma {sorted(luminance)}", flush=True)

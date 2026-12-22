@@ -116,6 +116,8 @@ def run(args):
         offered = controller.command(f"webrtc provide-offer 3 --audio-stream-id {audio_id}")
         controller.expect(r"WebRTCProviderClient::HandleProvideOfferResponse", 90, offered)
         controller.expect(r"WebRTCManager::HandleAnswer", 90, offered)
+        # Keep the SDK PTY writable while the decoder runs.
+        controller.start_background_drain()
         energy, frames = wait_for_audio(host, decoder, pcm)
         print(f"PASS: SDK Camera Controller decoded {frames} synthetic Opus frames "
               f"with mean PCM amplitude {energy}", flush=True)
