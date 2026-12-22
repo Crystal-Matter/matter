@@ -11,6 +11,12 @@ module Matter
     module JointFabricPeerAuthentication
       extend self
 
+      def verify_target!(session : Session::SecureContext, node_id : UInt64) : Nil
+        unless session.case_session? && session.peer_node_id.try(&.id) == node_id
+          raise Matter::AuthenticationError.new("CASE peer differs from the selected Joint Fabric node")
+        end
+      end
+
       def verify_administrator!(session : Session::SecureContext) : Nil
         require_cat!(session, Cluster::JointFabricDatastore::ADMINISTRATOR_CAT, "Administrator")
       end

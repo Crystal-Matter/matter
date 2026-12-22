@@ -224,7 +224,7 @@ module SdkJfaInverseDriver
       .first.attribute_data || raise Matter::ProtocolError.new("Switch ACL readback returned a status")
     acl_readback_value = acl_readback_data.data || raise Matter::ProtocolError.new("Switch ACL readback omitted data")
     acl_entries = Array(Matter::Cluster::AccessControl::AccessControlEntry).from_tlv(acl_readback_value.to_slice)
-    unless acl_entries.any? { |entry| entry.subjects.try(&.includes?(SDK_JFA_ID)) }
+    unless acl_entries.any?(&.subjects.try(&.includes?(SDK_JFA_ID)))
       raise Matter::ProtocolError.new("Switch ACL did not retain SDK JFA node grant")
     end
   end

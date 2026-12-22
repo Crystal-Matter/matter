@@ -91,7 +91,7 @@ describe "Groupcast Listener on a shared Matter fabric" do
     auxiliary = shared_groupcast_attribute(Array(Matter::Cluster::AccessControl::AccessControlEntry),
       delegate_im, delegate_session, peer, Matter::Cluster::AccessControl::CLUSTER_ID,
       Matter::Cluster::AccessControl::ATTR_AUXILIARY_ACL)
-    auxiliary.any? { |entry| entry.subjects.try(&.includes?(group_id.to_u64)) }.should be_true
+    auxiliary.any?(&.subjects.try(&.includes?(group_id.to_u64))).should be_true
 
     invoker = Matter::Controller::GroupInvoker.new(delegate_client, delegate_store)
     invoker.install_epoch_key(fabric.fabric_id, fabric.root_public_key, group_id, epoch_key)

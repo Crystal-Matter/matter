@@ -327,12 +327,12 @@ module Matter
         raise ArgumentError.new("WebRTC Provider and Camera AV streams must share an endpoint") unless @streams.endpoint_id == endpoint_id
         @streams.on_delivery_changed { end_private_sessions }
         @streams.on_audio_released do |id|
-          @sessions.select { |session| session.audio_streams.try(&.includes?(id)) }.each do |session|
+          @sessions.select(&.audio_streams.try(&.includes?(id))).each do |session|
             remove_session(session, EndReason::OutOfResources)
           end
         end
         @streams.on_video_released do |id|
-          @sessions.select { |session| session.video_streams.try(&.includes?(id)) }.each do |session|
+          @sessions.select(&.video_streams.try(&.includes?(id))).each do |session|
             remove_session(session, EndReason::OutOfResources)
           end
         end

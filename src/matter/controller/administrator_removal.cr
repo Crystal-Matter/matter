@@ -86,7 +86,7 @@ module Matter
             root_public_key: @root_public_key.try(&.dup),
             anchor_node_id: @anchor_node_id,
             outgoing_admin_entry: @outgoing_admin_entry.try(&.dup),
-            remaining_admin_entries: @remaining_admin_entries.try { |entries| entries.map(&.dup) },
+            remaining_admin_entries: @remaining_admin_entries.try(&.map(&.dup)),
             anchor_pre_rotation_noc: @anchor_pre_rotation_noc.try(&.dup),
             participant_pre_rotation_credential: @participant_pre_rotation_credential.try(&.dup),
             participant_recovery_lease_id: @participant_recovery_lease_id)

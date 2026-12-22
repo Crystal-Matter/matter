@@ -55,11 +55,12 @@ def run(args):
             controller_state, logs,
         )
         processes.append(controller)
-        controller.expect(r">[ \t]*(?:\r|$)", 90)
+        # SDK discovery logs can follow the prompt on the same line.
+        controller.expect(r">>>[ \t]*", 90)
 
         paired = controller.command(f"pairing onnetwork {NODE_ID} {pin}")
         controller.expect(r"Commissioning complete.*success", 180, paired)
-        controller.expect(r">[ \t]*(?:\r|$)", 30, paired)
+        controller.expect(r">>>[ \t]*", 30, paired)
 
         liveview = controller.command(
             f"liveview start {NODE_ID} --min-res-width 640 --min-res-height 480 "
