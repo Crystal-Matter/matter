@@ -254,7 +254,7 @@ module Matter
         return session if session.is_a?(InteractionModel::Status)
         candidates = request.ice_candidates
         return InteractionModel::Status.constraint_error if candidates.empty? ||
-                                                            candidates.any? { |candidate| candidate.sdp_mid.try(&.empty?) }
+                                                            candidates.any?(&.sdp_mid.try(&.empty?))
         @peer.ice_candidates(session, request)
       end
 

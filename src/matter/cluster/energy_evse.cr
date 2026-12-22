@@ -493,7 +493,7 @@ module Matter
       # ameba:disable Naming/AccessorMethodName
       def set_targets(request : SetTargetsRequest) : InteractionModel::Status
         schedules = request.charging_target_schedules
-        if @feature_map.soc_reporting? && schedules.any? { |schedule| schedule.charging_targets.any?(&.target_soc.nil?) }
+        if @feature_map.soc_reporting? && schedules.any?(&.charging_targets.any?(&.target_soc.nil?))
           return InteractionModel::Status.invalid_command
         end
         return InteractionModel::Status.constraint_error unless valid_schedules?(schedules)
