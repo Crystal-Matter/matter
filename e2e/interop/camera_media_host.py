@@ -10,7 +10,7 @@ from fractions import Fraction
 import math
 import struct
 from aiohttp import web
-from aiortc import AudioStreamTrack, RTCPeerConnection, RTCSessionDescription, VideoStreamTrack
+from aiortc import AudioStreamTrack, RTCConfiguration, RTCPeerConnection, RTCSessionDescription, VideoStreamTrack
 from aiortc.rtcrtpsender import RTCRtpSender
 from aiortc.sdp import candidate_from_sdp
 from av import AudioFrame, VideoFrame
@@ -110,7 +110,14 @@ async def accept_offer(request):
     audio = body.get("audio", False)
     if not video and not audio:
         raise web.HTTPBadRequest(text="no selected media tracks")
-    pc = RTCPeerConnection()
+    # The SDK controller and answerer share one runner. Gather local
+    # candidates without relying on a public STUN server or NAT hairpinning.
+    pc = RTCPeerConnection(configuration=RTCConfiguration(iceServers=[]))
+
+    @pc.on("iceconnectionstatechange")
+    def ice_state_changed():
+        print(f"Session {session_id}: ICE {pc.iceConnectionState}", flush=True)
+
     track = None
     if video:
         track = PatternTrack(width=640, height=480)
@@ -152,6 +159,8 @@ async def ice_candidates(request):
         candidate.sdpMLineIndex = item.get("sdp_m_line_index")
         if candidate.sdpMid is None and candidate.sdpMLineIndex is None:
             candidate.sdpMLineIndex = 0
+        print(f"Remote ICE candidate: {candidate.type} {candidate.protocol} "
+              f"mid={candidate.sdpMid} index={candidate.sdpMLineIndex}", flush=True)
         await pc.addIceCandidate(candidate)
     return web.json_response({"state": pc.connectionState})
 
