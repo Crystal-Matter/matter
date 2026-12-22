@@ -21,6 +21,12 @@ jobs:
   tc-jfadmin-2-x:
     runs-on: ubuntu-24.04
     timeout-minutes: 210
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk-tag: [v1.6.0.0, v1.6.1.0]
+    env:
+      MATTER_SDK_TAG: ${{ matrix.sdk-tag }}
     steps:
       - uses: actions/checkout@v5
       - uses: crystal-lang/install-crystal@v1
@@ -50,7 +56,7 @@ jobs:
       - name: Build official Matter 1.6 JFC, JFA, all-clusters and Python controller
         timeout-minutes: 115
         run: |
-          git clone --depth 1 --branch v1.6.0.0 \
+          git clone --depth 1 --branch "$MATTER_SDK_TAG" \
             https://github.com/project-chip/connectedhomeip.git tmp/connectedhomeip
           cd tmp/connectedhomeip
           # The pinned JFA example hosts the JFA server on endpoint 1 but
@@ -161,7 +167,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: official-jfadmin-multi-logs
+          name: official-jfadmin-multi-logs-${{ matrix.sdk-tag }}
           path: |
             tmp/interop-jfadmin-multi/
             tmp/interop-jfadmin-vvs/
