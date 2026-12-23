@@ -143,6 +143,29 @@ describe Matter::Controller::AdministratorRemoval::Workflow do
     port.events.should eq(["RemoveFabric"])
   end
 
+  it "rejects duplicate outgoing entries before RemoveFabric and before resumed RemoveAdmin" do
+    datastore = removal_datastore
+    outgoing = datastore.admin_list.find!(&.node_id.==(0x300_u64))
+    remaining = removal_remaining_admin_entries(datastore)
+    datastore.admin_list = datastore.admin_list + [outgoing]
+
+    [RemovalStage::Ready, RemovalStage::FabricRemoved].each do |stage|
+      port = FakeAdministratorRemovalPort.new
+      journal = Matter::Controller::AdministratorRemoval::Journal.new(0x300_u64, stage,
+        administrator_cat_version: 2_u16, prior_administrator_cat_version: 1_u16,
+        outgoing_admin_entry: outgoing.to_slice, remaining_admin_entries: remaining)
+      saved = [] of RemovalStage
+      workflow = Matter::Controller::AdministratorRemoval::Workflow.new(datastore,
+        0x100_u64, [0x200_u64], port, -> { true }, -> { true },
+        ->(state : Matter::Controller::AdministratorRemoval::Journal) { saved << state.stage; nil }, journal)
+
+      expect_raises(Matter::CommissioningError, /not uniquely present/) { workflow.run }
+      workflow.journal.stage.should eq(stage)
+      saved.should be_empty
+      port.events.should be_empty
+    end
+  end
+
   it "does not publish a preflight snapshot when the first journal write fails" do
     datastore = removal_datastore
     port = FakeAdministratorRemovalPort.new

@@ -244,9 +244,8 @@ module Matter
           unless @anchor_consent.call && @outgoing_consent.call
             raise Matter::CommissioningError.new("Administrator removal requires both parties' consent")
           end
-          unless @datastore.status.state.committed? &&
-                 @datastore.admin_list.any?(&.node_id.==(@journal.outgoing_node_id))
-            raise Matter::CommissioningError.new("Outgoing Administrator is absent or Datastore is uncommitted")
+          unless @datastore.status.state.committed?
+            raise Matter::CommissioningError.new("Anchor Datastore is not committed")
           end
           current_version = @datastore.group_list.find(&.group_cat.==(Cluster::JointFabricDatastore::ADMINISTRATOR_CAT)).try(&.group_cat_version)
           next_version = @journal.administrator_cat_version
@@ -509,10 +508,16 @@ module Matter
           @journal = updated
         end
 
+        private def outgoing_entry! : Bytes
+          matches = @datastore.admin_list.select(&.node_id.==(@journal.outgoing_node_id))
+          unless matches.size == 1
+            raise Matter::CommissioningError.new("Outgoing Administrator is not uniquely present")
+          end
+          matches.first.to_slice
+        end
+
         private def record_pre_removal_snapshot! : Nil
-          administrator = @datastore.admin_list.find(&.node_id.==(@journal.outgoing_node_id)) ||
-                          raise Matter::CommissioningError.new("Outgoing Administrator is absent before removal")
-          outgoing_entry = administrator.to_slice
+          outgoing_entry = outgoing_entry!
           remaining_entries = @datastore.admin_list.reject(&.node_id.==(@journal.outgoing_node_id)).map(&.to_slice)
           if previous = @journal.outgoing_admin_entry
             unless previous == outgoing_entry
@@ -538,9 +543,7 @@ module Matter
           unless prior_version && target_version && target_version > prior_version && current_version == prior_version
             raise Matter::CommissioningError.new("Administrator CAT changed since removal was prepared")
           end
-          administrator = @datastore.admin_list.find(&.node_id.==(@journal.outgoing_node_id)) ||
-                          raise Matter::CommissioningError.new("Outgoing Administrator is absent before RemoveAdmin")
-          unless @journal.outgoing_admin_entry == administrator.to_slice
+          unless @journal.outgoing_admin_entry == outgoing_entry!
             raise Matter::CommissioningError.new("Outgoing Administrator changed since removal was prepared")
           end
           remaining_entries = @datastore.admin_list.reject(&.node_id.==(@journal.outgoing_node_id)).map(&.to_slice)
