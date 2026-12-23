@@ -17,6 +17,12 @@ jobs:
   sdk-device-migration:
     runs-on: ubuntu-24.04
     timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk-tag: [v1.6.0.0, v1.6.1.0]
+    env:
+      MATTER_SDK_TAG: ${{ matrix.sdk-tag }}
     steps:
       - uses: actions/checkout@v5
       - name: Prepare official SDK build dependencies
@@ -31,10 +37,10 @@ jobs:
         timeout-minutes: 115
         run: |
           mkdir -p tmp
-          git clone --depth 1 --branch v1.6.0.0 \
+          git clone --depth 1 --branch "$MATTER_SDK_TAG" \
             https://github.com/project-chip/connectedhomeip.git tmp/connectedhomeip
           cd tmp/connectedhomeip
-          test "$(git describe --tags --exact-match HEAD)" = v1.6.0.0
+          test "$(git describe --tags --exact-match HEAD)" = "$MATTER_SDK_TAG"
           ./scripts/checkout_submodules.py --shallow --platform linux
           python3 - <<'PY'
           import json
@@ -88,6 +94,6 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: sdk-jf-device-migration-logs
+          name: sdk-jf-device-migration-logs-${{ matrix.sdk-tag }}
           path: tmp/e2e/logs/
           if-no-files-found: warn

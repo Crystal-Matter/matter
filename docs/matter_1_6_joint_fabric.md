@@ -574,7 +574,9 @@ blocked removal for operator reconciliation.
   verifies the SDK device's sole A fabric over fresh CASE, its A-issued NOC
   with B's cross-signed ICAC, and the moved NodeList entries. SDK development
   PAA/CD credentials and revocation allowance are opt-in test fixtures. This
-  case uses a v1.6.0.0 SDK build mounted into Compose and runs only when
+  case runs in separate jobs for SDK v1.6.0.0 and v1.6.1.0. Each job verifies
+  its SDK tag and mounts the same build into Compose for both migration and
+  bridged commissioning. The migration spec runs only when
   `MATTER_E2E_SDK16_MIGRATION=1`; the regular Docker suite skips the extra
   device handoff. The SDK fixture now interrupts B after it durably records
   `RemovingOldFabric` but before sending RemoveFabric to the SDK device. After
@@ -965,7 +967,8 @@ using it for JCM.
 The unmodified official SDK v1.6.0.0 `TC_JFADMIN_2_2` and
 `TC_JFADMIN_2_1` each passed all steps against Crystal in
 [the integrated multi-ecosystem CI run](https://github.com/Crystal-Matter/matter/actions/runs/39691543775)
-against merged `develop`.
+against merged `develop`. Both cases and the VVS rollback check also passed
+on v1.6.0.0 and v1.6.1.0 in [the two-release CI run](https://github.com/Crystal-Matter/matter/actions/runs/51175751908).
 
 The same CI workflow also runs `e2e/interop/TC_SDK_JFA_VVS.py` with the pinned
 SDK JFA as a VVS-bearing joining Administrator and Crystal as the Anchor and
@@ -976,7 +979,7 @@ signer mirror over a fresh PASE session, rejects wrong VID, wrong signer,
 removed, and cached records, and accepts the active Root→ICA→signer chain.
 The fixture then denies consent and checks that neither JFA fabric nor the
 Anchor Datastore changed. With consent, Crystal reaches the SDK's AddICAC
-handler after Announce and ICACCSRRequest, but pinned SDK v1.6.0.0 returns
+handler after Announce and ICACCSRRequest, but both SDK releases return
 Interaction Model Success rather than the required ICACResponse. Its handler
 validates the cross-signed ICAC but does not store it. AddNOC has already
 installed the Anchor fabric provisionally under the fail-safe; without
@@ -1357,8 +1360,8 @@ SDK v1.6 does not implement independent VVS path verification. The pinned
 matter.js device run above exercises its independent on-wire responder and
 Crystal's full VVS trust path. The SDK VVS JFA fixture exercises an independent
 joining Administrator through Crystal's JCM trust and consent checks, but
-cannot complete JCM because SDK v1.6.0.0 lacks a successful AddICAC response
-and storage path. A production DCL source remains to be exercised.
+cannot complete JCM because SDK v1.6.0.0 and v1.6.1.0 lack a successful
+AddICAC response and storage path. A production DCL source remains to be exercised.
 
 For administrator removal, Matter 1.6 recommends transferring to a fresh
 trusted root after rotating Administrator CAT credentials, because an ICAC
