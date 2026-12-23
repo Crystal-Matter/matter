@@ -1120,6 +1120,36 @@ describe Matter::Controller::AnchorTransfer::Workflow do
     candidate.status.state.should eq(Matter::Cluster::JointFabricDatastore::DatastoreStateEnum::Committed)
   end
 
+  it "rejects an Anchor remap onto an ordinary node before changing the candidate" do
+    old_id = 0xA103_u64
+    occupied_id = 0xB102_u64
+    source = committed_anchor_store
+    source.anchor_root_ca = Bytes[1]
+    source.admin_list = [
+      TransferDatastore::DatastoreAdministratorInformationEntryStruct.new(old_id, "candidate", 1_u16, Bytes[1]),
+    ]
+    source.node_list = [
+      TransferDatastore::DatastoreNodeInformationEntryStruct.new(old_id, "candidate", source.status),
+      TransferDatastore::DatastoreNodeInformationEntryStruct.new(occupied_id, "device", source.status),
+    ]
+    candidate = committed_anchor_store
+    candidate.anchor_root_ca = Bytes[2]
+    candidate.anchor_node_id = old_id
+    replacement = TransferDatastore::DatastoreAdministratorInformationEntryStruct.new(occupied_id, "new Anchor", 2_u16, Bytes[3])
+
+    expect_raises(Matter::ConfigurationError, /NodeList/) do
+      Matter::Controller::AnchorTransfer::Snapshot.copy!(source, candidate, occupied_id, old_id, replacement)
+    end
+    candidate.anchor_root_ca.should eq(Bytes[2])
+    candidate.anchor_node_id.should eq(old_id)
+    candidate.node_list.should be_empty
+
+    replacement = TransferDatastore::DatastoreAdministratorInformationEntryStruct.new(old_id, "new Anchor", 2_u16, Bytes[3])
+    Matter::Controller::AnchorTransfer::Snapshot.copy!(source, candidate, old_id, old_id, replacement)
+    candidate.node_list.map(&.node_id).should eq([old_id, occupied_id])
+    candidate.admin_list.first.icac.should eq(Bytes[3])
+  end
+
   it "replaces the candidate's old fabric identity throughout the copied Datastore" do
     old_id = 0xA103_u64
     new_id = 0xB102_u64

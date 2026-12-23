@@ -204,6 +204,9 @@ module Matter
                    (old_id == candidate_node_id || source.admin_list.none?(&.node_id.==(candidate_node_id)))
               raise Matter::ConfigurationError.new("Candidate Administrator identity cannot be remapped safely")
             end
+            if old_id != candidate_node_id && source.node_list.any?(&.node_id.==(candidate_node_id))
+              raise Matter::ConfigurationError.new("Candidate Anchor Node ID already exists in the source NodeList")
+            end
           end
           candidate.anchor_root_ca = source.anchor_root_ca.dup
           candidate.anchor_node_id = candidate_node_id
