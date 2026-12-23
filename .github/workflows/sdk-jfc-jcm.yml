@@ -9,11 +9,21 @@ on:
       - 'examples/matter_joint_fabric_administrator_device.cr'
       - 'examples/support/joint_fabric_administrator_device.cr'
       - 'src/matter/commissioning/**'
+      - 'src/matter/cluster/joint_fabric_administrator.cr'
+      - 'src/matter/cluster/joint_fabric_datastore.cr'
+      - 'src/matter/controller/joint_commissioning.cr'
+      - 'src/matter/controller/vid_verification_dcl.cr'
 
 jobs:
   official-jfc-crystal-jfa-jcm:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk-tag: [v1.6.0.0, v1.6.1.0]
+    env:
+      MATTER_SDK_TAG: ${{ matrix.sdk-tag }}
     steps:
       - uses: actions/checkout@v5
       - uses: crystal-lang/install-crystal@v1
@@ -52,7 +62,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: sdk-jfc-crystal-jfa-jcm-logs
+          name: sdk-jfc-crystal-jfa-jcm-logs-${{ matrix.sdk-tag }}
           path: |
             tmp/interop-sdk-jfc/*.log
             tmp/interop-sdk-jfc/interrupted/*.log
