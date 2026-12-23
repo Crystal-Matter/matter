@@ -907,6 +907,12 @@ running. It checks that B's joined identity persists and the former JFC's
 request to reopen joint commissioning is denied without changing B's fabrics
 or credentials. The denial is checked again after A restarts.
 
+The multi-ecosystem workflow runs both official JFADMIN cases and the VVS
+consent scenario separately for SDK v1.6.0.0 and v1.6.1.0. Each job uploads
+logs under `official-jfadmin-multi-logs-<sdk-tag>`. Both releases share the
+same AddICAC handler, so the VVS case checks rollback after the incomplete
+response. A pass here does not establish successful SDK AddICAC completion.
+
 `e2e/interop/sdk_jfadmin_multi.py` supplies isolated SDK issuer stores and a
 Crystal JFA to the unmodified official `TC_JFADMIN_2_2.py` and
 `TC_JFADMIN_2_1.py` scripts. The latter imports the SDK issuer's private key

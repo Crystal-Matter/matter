@@ -21,6 +21,12 @@ jobs:
   tc-jfadmin-2-x:
     runs-on: ubuntu-24.04
     timeout-minutes: 210
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk-tag: [v1.6.0.0, v1.6.1.0]
+    env:
+      MATTER_SDK_TAG: ${{ matrix.sdk-tag }}
     steps:
       - uses: actions/checkout@v5
       - uses: crystal-lang/install-crystal@v1
@@ -50,7 +56,7 @@ jobs:
       - name: Build official Matter 1.6 JFC, JFA, all-clusters and Python controller
         timeout-minutes: 115
         run: |
-          git clone --depth 1 --branch v1.6.0.0 \
+          git clone --depth 1 --branch "$MATTER_SDK_TAG" \
             https://github.com/project-chip/connectedhomeip.git tmp/connectedhomeip
           cd tmp/connectedhomeip
           # The pinned JFA example hosts the JFA server on endpoint 1 but
@@ -58,6 +64,7 @@ jobs:
           # Correct that SDK fixture before generation; fail if its shape changes.
           python3 - <<'PY'
           import json
+          import os
           from pathlib import Path
 
           zap = Path("examples/jf-admin-app/jfa-common/jfa-app.zap")
@@ -72,7 +79,8 @@ jobs:
           assert len(endpoints) == 1, "Expected one SDK JFA endpoint"
           endpoint_type = data["endpointTypes"][endpoints[0]["endpointTypeIndex"]]
           assert endpoint_type["deviceIdentifiers"] == [color_temperature_light_type]
-          assert endpoint_type["deviceVersions"] == [4]
+          light_revision = {"v1.6.0.0": 4, "v1.6.1.0": 5}[os.environ["MATTER_SDK_TAG"]]
+          assert endpoint_type["deviceVersions"] == [light_revision], endpoint_type["deviceVersions"]
           assert [device["code"] for device in endpoint_type["deviceTypes"]] == [color_temperature_light_type]
           assert any(cluster["code"] == jfa_cluster_id and cluster["side"] == "server"
                      and cluster["enabled"] == 1 for cluster in endpoint_type["clusters"])
@@ -161,7 +169,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: official-jfadmin-multi-logs
+          name: official-jfadmin-multi-logs-${{ matrix.sdk-tag }}
           path: |
             tmp/interop-jfadmin-multi/
             tmp/interop-jfadmin-vvs/
