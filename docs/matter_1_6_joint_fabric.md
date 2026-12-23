@@ -576,7 +576,8 @@ blocked removal for operator reconciliation.
   PAA/CD credentials and revocation allowance are opt-in test fixtures. This
   case runs in separate jobs for SDK v1.6.0.0 and v1.6.1.0. Each job verifies
   its SDK tag and mounts the same build into Compose for both migration and
-  bridged commissioning. The migration spec runs only when
+  bridged commissioning. [Both builds passed both scenarios](https://github.com/Crystal-Matter/matter/actions/runs/51219254079)
+  on PR #777. The migration spec runs only when
   `MATTER_E2E_SDK16_MIGRATION=1`; the regular Docker suite skips the extra
   device handoff. The SDK fixture now interrupts B after it durably records
   `RemovingOldFabric` but before sending RemoveFabric to the SDK device. After
@@ -889,6 +890,10 @@ RemoveACLFromNode path cannot reliably identify the added target entry. The test
 restores the switch's baseline ACL directly over Crystal CASE before invoking
 RemoveACLFromNode to clear the SDK Datastore record. SDK delivery of ACL
 deletion remains unverified.
+
+The live JCM workflow runs the official JFC from v1.6.0.0 and v1.6.1.0 in
+separate jobs against Crystal Administrators. Each job checks the SDK tag
+before building and uploads logs under `sdk-jfc-crystal-jfa-jcm-logs-<sdk-tag>`.
 
 The opt-in SDK JFC JCM fixture also publishes the SDK issuer's **public**
 operational root through an ephemeral HTTPS DCL-shaped mirror on loopback.
