@@ -263,8 +263,10 @@ module Matter
           candidate.node_acl_list = candidate.node_acl_list.map do |entry|
             entry.node_id = new_id if entry.node_id == old_id
             acl = entry.acl_entry
-            acl.subjects = acl.subjects.try(&.map { |subject| subject == old_id ? new_id : subject })
-            entry.acl_entry = acl
+            if acl.auth_mode == Datastore::DatastoreAccessControlEntryAuthModeEnum::CASE
+              acl.subjects = acl.subjects.try(&.map { |subject| subject == old_id ? new_id : subject })
+              entry.acl_entry = acl
+            end
             entry
           end
         end
