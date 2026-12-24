@@ -603,6 +603,35 @@ describe Matter::Controller::AdministratorRemoval::Workflow do
     port.events.should eq(["Anchor UpdateNOC", "Participant 200 UpdateNOC"])
   end
 
+  it "does not overwrite an unrelated Administrator CAT when resuming Anchor rotation" do
+    datastore = removal_datastore
+    datastore.admin_list = datastore.admin_list.reject(&.node_id.==(0x300_u64))
+    journal = Matter::Controller::AdministratorRemoval::Journal.new(0x300_u64,
+      RemovalStage::DatastoreRemoved, administrator_cat_version: 2_u16,
+      prior_administrator_cat_version: 1_u16,
+      remaining_admin_entries: removal_remaining_admin_entries(datastore))
+    saved = [] of RemovalStage
+    port = FakeAdministratorRemovalPort.new
+    workflow = Matter::Controller::AdministratorRemoval::Workflow.new(datastore,
+      0x100_u64, [0x200_u64], port, -> { true }, -> { true },
+      ->(state : Matter::Controller::AdministratorRemoval::Journal) { saved << state.stage; nil }, journal)
+
+    group = datastore.group_list.first
+    group.group_cat_version = 3_u16
+    datastore.group_list = [group]
+    expect_raises(Matter::CommissioningError, /Administrator CAT changed/) { workflow.run }
+    workflow.journal.stage.should eq(RemovalStage::DatastoreRemoved)
+    saved.should be_empty
+    port.events.should be_empty
+
+    # A reconciled no-effect rotation leaves the intended CAT installed.
+    group.group_cat_version = 2_u16
+    datastore.group_list = [group]
+    workflow.run
+    port.events.should eq(["Anchor UpdateNOC", "Participant 200 UpdateNOC"])
+    workflow.journal.stage.should eq(RemovalStage::Completed)
+  end
+
   it "does not rotate an Administrator added after removal was journaled" do
     datastore = removal_datastore
     remaining_entries = removal_remaining_admin_entries(datastore)
