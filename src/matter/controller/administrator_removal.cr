@@ -293,18 +293,18 @@ module Matter
             raise Matter::ConfigurationError.new("Invalid Administrator removal reconciliation")
           end
           valid = case journal.stage
-                  when Stage::RemovingFabric      then stable_stage.in?(Stage::Ready, Stage::FabricRemoved)
-                  when Stage::RemovingDatastore   then stable_stage.in?(Stage::FabricRemoved, Stage::DatastoreRemoved)
-                  when Stage::RotatingAnchor      then stable_stage.in?(Stage::DatastoreRemoved, Stage::AnchorRotated)
-                  when Stage::RotatingParticipant then stable_stage == Stage::AnchorRotated && rotated_node_id == journal.active_node_id && participant_completed == true
-                  else                                 false
+                  when Stage::RemovingFabric    then stable_stage.in?(Stage::Ready, Stage::FabricRemoved)
+                  when Stage::RemovingDatastore then stable_stage.in?(Stage::FabricRemoved, Stage::DatastoreRemoved)
+                  when Stage::RotatingAnchor    then stable_stage.in?(Stage::DatastoreRemoved, Stage::AnchorRotated)
+                  when Stage::RotatingParticipant
+                    stable_stage == Stage::AnchorRotated && participant_completed == true &&
+                      valid_active_participant?(journal, rotated_node_id)
+                  else false
                   end
           raise Matter::ConfigurationError.new("Invalid Administrator removal reconciliation") unless valid
           updated = journal.detached_copy
           if node_id = rotated_node_id
-            if participant_completed
-              updated.rotated_nodes << node_id unless updated.rotated_nodes.includes?(node_id)
-            end
+            updated.rotated_nodes << node_id
             updated.active_node_id = nil
             updated.participant_pre_rotation_credential = nil
             updated.participant_recovery_lease_id = nil
@@ -312,6 +312,12 @@ module Matter
           updated.stage = stable_stage
           save.call(updated)
           updated
+        end
+
+        private def self.valid_active_participant?(journal : Journal, node_id : UInt64?) : Bool
+          return false unless node_id && DataType::NodeId.valid_joint_fabric?(node_id)
+          node_id == journal.active_node_id && node_id != journal.anchor_node_id &&
+            node_id != journal.outgoing_node_id && !journal.rotated_nodes.includes?(node_id)
         end
 
         # The Anchor can resolve a lost local RemoveAdmin acknowledgement from
