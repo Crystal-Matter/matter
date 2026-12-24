@@ -143,6 +143,38 @@ describe Matter::Controller::AdministratorRemoval::Workflow do
     port.events.should eq(["RemoveFabric"])
   end
 
+  it "requires the removal Anchor to match both the Datastore and the journal before acting" do
+    [RemovalStage::Ready, RemovalStage::FabricRemoved, RemovalStage::DatastoreRemoved, RemovalStage::AnchorRotated].each do |stage|
+      datastore = removal_datastore
+      outgoing = datastore.admin_list.find!(&.node_id.==(0x300_u64))
+      journal = Matter::Controller::AdministratorRemoval::Journal.new(0x300_u64, stage,
+        administrator_cat_version: 2_u16, prior_administrator_cat_version: 1_u16,
+        fabric_id: 0x1111_u64, root_public_key: removal_root_public_key(datastore),
+        anchor_node_id: 0x100_u64, outgoing_admin_entry: outgoing.to_slice,
+        remaining_admin_entries: removal_remaining_admin_entries(datastore))
+      if stage.in?(RemovalStage::DatastoreRemoved, RemovalStage::AnchorRotated)
+        datastore.admin_list = datastore.admin_list.reject(&.node_id.==(outgoing.node_id))
+      end
+      port = FakeAdministratorRemovalPort.new
+      saved = [] of RemovalStage
+      save = ->(state : Matter::Controller::AdministratorRemoval::Journal) { saved << state.stage; nil }
+      datastore.anchor_node_id = 0x200_u64
+      workflow = Matter::Controller::AdministratorRemoval::Workflow.new(datastore,
+        0x100_u64, [0x200_u64], port, -> { true }, -> { true }, save, journal)
+      expect_raises(Matter::AuthenticationError, /Datastore belongs to another Anchor/) { workflow.run }
+      workflow.journal.stage.should eq(stage)
+
+      datastore.anchor_node_id = 0x100_u64
+      journal.anchor_node_id = 0x200_u64
+      restarted = Matter::Controller::AdministratorRemoval::Workflow.new(datastore,
+        0x100_u64, [0x200_u64], port, -> { true }, -> { true }, save, journal)
+      expect_raises(Matter::AuthenticationError, /journal belongs to another Anchor/) { restarted.run }
+      restarted.journal.stage.should eq(stage)
+      saved.should be_empty
+      port.events.should be_empty
+    end
+  end
+
   it "rejects duplicate outgoing entries before RemoveFabric and before resumed RemoveAdmin" do
     datastore = removal_datastore
     outgoing = datastore.admin_list.find!(&.node_id.==(0x300_u64))
@@ -426,6 +458,7 @@ describe Matter::Controller::AdministratorRemoval::Workflow do
 
   it "refuses to finish removal while a Datastore Administrator would retain the old CAT" do
     datastore = Matter::Cluster::JointFabricDatastore.new(Matter::DataType::EndpointNumber.new(1_u16))
+    datastore.anchor_node_id = 0x100_u64
     datastore.admin_list = [
       Matter::Cluster::JointFabricDatastore::DatastoreAdministratorInformationEntryStruct.new(
         0x300_u64, "Outgoing", 0xFFF2_u16, Bytes[1]),
