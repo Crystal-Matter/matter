@@ -211,6 +211,7 @@ module Matter
             advance(Stage::DatastoreRemoved)
           end
           if @journal.stage.datastore_removed?
+            verify_anchor_rotation_version!
             advance(Stage::RotatingAnchor)
             @port.rotate_anchor!
             advance(Stage::AnchorRotated)
@@ -542,6 +543,17 @@ module Matter
           end
           @journal.outgoing_admin_entry = outgoing_entry
           @journal.remaining_admin_entries = remaining_entries
+        end
+
+        private def verify_anchor_rotation_version! : Nil
+          previous = @journal.prior_administrator_cat_version
+          target = @journal.administrator_cat_version
+          current = @datastore.group_list.find(&.group_cat.==(Datastore::ADMINISTRATOR_CAT)).try(&.group_cat_version)
+          # Local preparation persists the target before UpdateNOC. A verified
+          # no-effect retry returns to DatastoreRemoved with that target intact.
+          unless previous && target && target > previous && (current == previous || current == target)
+            raise Matter::CommissioningError.new("Administrator CAT changed before Anchor rotation")
+          end
         end
 
         private def verify_pre_removal_snapshot! : Nil
