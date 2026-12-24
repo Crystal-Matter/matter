@@ -188,6 +188,7 @@ module Matter
                Stage::RotatingAnchor, Stage::RotatingParticipant)
             raise Matter::CommissioningError.new("Administrator removal stage #{@journal.stage} needs reconciliation")
           end
+          verify_anchor_identity! unless @journal.stage.ready?
           if @journal.stage.in?(Stage::DatastoreRemoved, Stage::AnchorRotated)
             verify_remaining_admins_after_restart!
           end
@@ -241,6 +242,7 @@ module Matter
         end
 
         def preflight! : Nil
+          verify_anchor_identity!
           unless @anchor_consent.call && @outgoing_consent.call
             raise Matter::CommissioningError.new("Administrator removal requires both parties' consent")
           end
@@ -498,6 +500,15 @@ module Matter
           Crypto::MatterCertificate::Validation.verify_root(root)
           unless Crypto::MatterCertificate.public_key_from_tlv(root) == journal.root_public_key
             raise Matter::AuthenticationError.new("Removal Datastore root differs from journaled fabric root")
+          end
+        end
+
+        private def verify_anchor_identity! : Nil
+          unless @datastore.anchor_node_id == @anchor_node_id
+            raise Matter::AuthenticationError.new("Removal Datastore belongs to another Anchor")
+          end
+          if @journal.anchor_node_id && @journal.anchor_node_id != @anchor_node_id
+            raise Matter::AuthenticationError.new("Removal journal belongs to another Anchor")
           end
         end
 
