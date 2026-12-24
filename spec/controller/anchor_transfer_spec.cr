@@ -1168,7 +1168,14 @@ describe Matter::Controller::AnchorTransfer::Workflow do
     acl = TransferDatastore::DatastoreAccessControlEntryStruct.new(
       TransferDatastore::DatastoreAccessControlEntryPrivilegeEnum::Administer,
       TransferDatastore::DatastoreAccessControlEntryAuthModeEnum::CASE, [old_id], nil)
-    source.node_acl_list = [TransferDatastore::DatastoreACLEntryStruct.new(old_id, 1_u16, acl, status)]
+    # A Group ID and an operational Node ID can have the same numeric value.
+    group_acl = TransferDatastore::DatastoreAccessControlEntryStruct.new(
+      TransferDatastore::DatastoreAccessControlEntryPrivilegeEnum::Operate,
+      TransferDatastore::DatastoreAccessControlEntryAuthModeEnum::Group, [old_id], nil)
+    source.node_acl_list = [
+      TransferDatastore::DatastoreACLEntryStruct.new(old_id, 1_u16, acl, status),
+      TransferDatastore::DatastoreACLEntryStruct.new(old_id, 2_u16, group_acl, status),
+    ]
     candidate = committed_anchor_store
     replacement = TransferDatastore::DatastoreAdministratorInformationEntryStruct.new(new_id, "new Anchor", 2_u16, Bytes[3])
 
@@ -1185,6 +1192,9 @@ describe Matter::Controller::AnchorTransfer::Workflow do
     candidate.endpoint_binding_list.first.binding.node.should eq(new_id)
     candidate.node_acl_list.first.node_id.should eq(new_id)
     candidate.node_acl_list.first.acl_entry.subjects.should eq([new_id])
+    candidate.node_acl_list.last.node_id.should eq(new_id)
+    candidate.node_acl_list.last.acl_entry.should eq(group_acl)
+    source.node_acl_list.first.acl_entry.subjects.should eq([old_id])
   end
 
   it "round-trips a transfer journal for restart recovery" do
