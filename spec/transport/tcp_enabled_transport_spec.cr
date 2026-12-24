@@ -71,6 +71,29 @@ end
 describe TcpTransport do
   before_each { require_udp_sockets! }
 
+  {% if flag?(:linux) %}
+    it "keeps the UDP port exclusive before and after TCP bind recovery" do
+      transport = TcpTransportWithInitialBindFailureSpec.new(port: 0)
+      begin
+        2.times do |attempt|
+          transport.start if attempt == 1
+          competing = UDPSocket.new(Socket::Family::INET6)
+          begin
+            competing.ipv6_only = false
+            competing.reuse_address = true
+            competing.reuse_port = true
+            expect_raises(Socket::BindError) { competing.bind("::", transport.port) }
+          ensure
+            competing.close
+          end
+        end
+        transport.injected_bind_failures.should eq(1)
+      ensure
+        transport.close
+      end
+    end
+  {% end %}
+
   it "recovers a shared ephemeral port when the first TCP bind fails" do
     transport = TcpTransportWithInitialBindFailureSpec.new(port: 0)
     begin

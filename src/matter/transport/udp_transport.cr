@@ -151,8 +151,12 @@ module Matter
         # Create dual-stack IPv6 socket (accepts both IPv4 and IPv6)
         @socket = UDPSocket.new(Socket::Family::INET6)
         @socket.ipv6_only = false
-        @socket.reuse_address = true
-        @socket.reuse_port = true
+        # Keep fixed ports shareable for multicast listeners. A private
+        # ephemeral port must not distribute replies across other sockets.
+        unless @port.zero?
+          @socket.reuse_address = true
+          @socket.reuse_port = true
+        end
         @socket.bind("::", @port)
         @socket.read_timeout = RECEIVE_TIMEOUT
 
@@ -188,12 +192,7 @@ module Matter
         replacement = UDPSocket.new(Socket::Family::INET6)
         begin
           replacement.ipv6_only = false
-          # A TCP-selected port may already belong to another UDP transport.
-          # Do not share its datagrams when trying that explicit candidate.
-          if port.zero?
-            replacement.reuse_address = true
-            replacement.reuse_port = true
-          end
+          # Keep both UDP-selected and TCP-selected replacements exclusive.
           replacement.bind("::", port)
           replacement.read_timeout = RECEIVE_TIMEOUT
           @joined_groups.each { |address| replacement.join_group(address) }
