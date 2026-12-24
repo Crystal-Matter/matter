@@ -285,6 +285,25 @@ describe Matter::Controller::AdministratorRemoval::Workflow do
     port.events.should be_empty
   end
 
+  it "requires a distinct active participant before recording a completed rotation" do
+    saved = [] of RemovalStage
+    save = ->(state : Matter::Controller::AdministratorRemoval::Journal) { saved << state.stage; nil }
+    invalid_ids = [nil, 0_u64, Matter::DataType::NodeId::JOINT_FABRIC_EXCLUSIVE_MAXIMUM,
+                   0x100_u64, 0x300_u64, 0x400_u64]
+    invalid_ids.each do |node_id|
+      journal = Matter::Controller::AdministratorRemoval::Journal.new(0x300_u64,
+        RemovalStage::RotatingParticipant, active_node_id: node_id, anchor_node_id: 0x100_u64,
+        rotated_nodes: [0x400_u64], participant_pre_rotation_credential: Bytes[1])
+      expect_raises(Matter::ConfigurationError, /Invalid Administrator removal reconciliation/) do
+        Matter::Controller::AdministratorRemoval::Workflow.reconcile_journal!(journal,
+          RemovalStage::AnchorRotated, save, rotated_node_id: node_id, participant_completed: true)
+      end
+      journal.rotated_nodes.should eq([0x400_u64])
+      journal.participant_pre_rotation_credential.should eq(Bytes[1])
+    end
+    saved.should be_empty
+  end
+
   it "does not publish a failed reconciliation of participant rotation" do
     journal = Matter::Controller::AdministratorRemoval::Journal.new(0x300_u64,
       RemovalStage::RotatingParticipant, active_node_id: 0x200_u64,
