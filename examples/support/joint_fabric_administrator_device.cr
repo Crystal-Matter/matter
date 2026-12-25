@@ -2156,6 +2156,7 @@ module MatterJointFabricAdministrator
         unless preflight.anchor_node_id == old_anchor_node_id
           raise Matter::AuthenticationError.new("Discovered node is not the Datastore Anchor")
         end
+        rotation_order = transfer_rotation_order(preflight, old_fabric.node_id)
         # Verify that each participant supplied a usable ICAC before freezing A.
         preflight.admin_list.each do |admin|
           next if admin.node_id == old_fabric.node_id
@@ -2169,9 +2170,7 @@ module MatterJointFabricAdministrator
         anchor_version = next_transfer_cat_version(preflight, ANCHOR_CAT_ID)
 
         rotations = [] of Matter::Controller::AnchorTransfer::CredentialTransition
-        preflight.admin_list.each do |admin|
-          node_id = admin.node_id
-          next if node_id == old_fabric.node_id
+        rotation_order.each do |node_id|
           peer = node_id == old_anchor_node_id ? old_peer : resolve_transfer_peer(scanner, old_identity.compressed_fabric_id, node_id)
           session = node_id == old_anchor_node_id ? old_session : Matter::Controller::Pairing::CasePairing.new.pair(old_client, peer,
             old_identity, peer_node_id: node_id)
@@ -2310,7 +2309,7 @@ module MatterJointFabricAdministrator
              source.anchor_node_id == old_anchor_node_id
         raise Matter::AuthenticationError.new("Old Anchor rotation lacks the expected frozen transfer")
       end
-      rotation_order = source.admin_list.map(&.node_id).reject(&.==(old_fabric.node_id))
+      rotation_order = transfer_rotation_order(source, old_fabric.node_id)
       Matter::Controller::AnchorTransfer::Workflow.verify_rotation_prefix!(journal,
         rotation_order, target_node_id)
       verify_unpromoted_transfer_candidate!(journal, source, old_fabric, own_fabric, bootstrap,
@@ -2515,10 +2514,20 @@ module MatterJointFabricAdministrator
              source.anchor_node_id == old_anchor_node_id
         raise Matter::AuthenticationError.new("Anchor promotion lacks the expected frozen transfer")
       end
-      expected_rotations = source.admin_list.map(&.node_id).reject(&.==(old_fabric.node_id)).sort!
-      unless journal.rotated_administrator_node_ids.sort == expected_rotations
-        raise Matter::AuthenticationError.new("Anchor promotion has incomplete Administrator rotations")
+      expected_rotations = transfer_rotation_order(source, old_fabric.node_id)
+      unless journal.rotated_administrator_node_ids == expected_rotations
+        raise Matter::AuthenticationError.new("Anchor promotion differs from the frozen Administrator rotation order")
       end
+    end
+
+    private def transfer_rotation_order(source : Datastore, candidate : UInt64) : Array(UInt64)
+      nodes = source.admin_list.map(&.node_id)
+      unless source.anchor_node_id != candidate && nodes.includes?(source.anchor_node_id) &&
+             nodes.includes?(candidate) && nodes.uniq.size == nodes.size &&
+             nodes.all? { |node_id| Matter::DataType::NodeId.valid_joint_fabric?(node_id) }
+        raise Matter::AuthenticationError.new("Invalid Anchor transfer AdminList")
+      end
+      nodes.reject(&.==(candidate))
     end
 
     private def verify_promotion_bindings!(fabric : Matter::Fabric) : Nil
