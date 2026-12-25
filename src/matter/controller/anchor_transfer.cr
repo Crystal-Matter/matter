@@ -1192,16 +1192,21 @@ module Matter
           journal
         end
 
+        private def active_rotation_target?(node_id : UInt64) : Bool
+          @journal.stage.rotating? && @journal.active_rotation_node_id == node_id &&
+            DataType::NodeId.valid_joint_fabric?(node_id) &&
+            node_id != @journal.candidate_node_id && node_id != @journal.candidate_operational_node_id &&
+            !@journal.rotated_administrator_node_ids.includes?(node_id)
+        end
+
         # Resolve a credential rotation only after inspecting the peer's NOC
         # and CAT. A completed rotation is never repeated on resume.
         def reconcile_rotation!(node_id : UInt64, completed : Bool) : Nil
-          unless @journal.stage.rotating? && @journal.active_rotation_node_id == node_id
+          unless active_rotation_target?(node_id)
             raise Matter::ConfigurationError.new("Invalid Administrator rotation reconciliation")
           end
           @journal.persist_change!(@save) do |updated|
-            if completed && !updated.rotated_administrator_node_ids.includes?(node_id)
-              updated.rotated_administrator_node_ids << node_id
-            end
+            updated.rotated_administrator_node_ids << node_id if completed
             updated.active_rotation_node_id = nil
           end
         end
@@ -1210,8 +1215,7 @@ module Matter
         # resolved node and resumable stage together so a crash cannot leave
         # an unresumable half-reconciled journal.
         def reconcile_completed_rotation!(node_id : UInt64) : Nil
-          if !@journal.stage.rotating? || @journal.active_rotation_node_id != node_id ||
-             @journal.rotated_administrator_node_ids.includes?(node_id)
+          unless active_rotation_target?(node_id)
             raise Matter::ConfigurationError.new("Invalid completed Administrator rotation reconciliation")
           end
           @journal.persist_change!(@save) do |updated|
