@@ -290,7 +290,10 @@ module Matter
         def self.reconcile_journal!(journal : Journal, stable_stage : Stage, save : SaveJournal,
                                     rotated_node_id : UInt64? = nil,
                                     participant_completed : Bool? = nil) : Journal
-          if !journal.stage.rotating_participant? && (rotated_node_id || !participant_completed.nil?)
+          # Advancing to AnchorRotated would make premature progress look
+          # like completed rotations and skip those participants on restart.
+          if !journal.stage.rotating_participant? &&
+             (rotated_node_id || !participant_completed.nil? || journal.active_node_id || !journal.rotated_nodes.empty?)
             raise Matter::ConfigurationError.new("Invalid Administrator removal reconciliation")
           end
           valid = case journal.stage
