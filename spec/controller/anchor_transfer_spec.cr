@@ -1952,6 +1952,22 @@ describe Matter::Controller::AnchorTransfer::RotationMigration do
         persist, -> { events << "advertise"; nil },
         finalize_administrators: -> { events << "follow-up"; nil })
     }
+    # A later participant cannot be recorded ahead of the first one.
+    invalid = Matter::Controller::AnchorTransfer::Journal.new(0x200_u64, TransferStage::Rotating)
+    migration = build_migration.call
+    migration.bind_journal!(invalid, save)
+    invalid.rotated_administrator_node_ids = [0x300_u64]
+    expect_raises(Matter::CommissioningError, /rotation order/) { migration.rotate_credentials! }
+    invalid.rotated_administrator_node_ids = [0x300_u64, 0x100_u64]
+    migration.rotation_complete?.should be_false
+    expect_raises(Matter::CommissioningError, /rotation order/) { migration.rotate_credentials! }
+    invalid.rotated_administrator_node_ids = [0x100_u64, 0x300_u64]
+    invalid.active_rotation_node_id = 0x300_u64
+    migration.rotation_complete?.should be_false
+    expect_raises(Matter::CommissioningError, /reconciliation/) { migration.rotate_credentials! }
+    saved.should be_empty
+    events.should be_empty
+
     journal = Matter::Controller::AnchorTransfer::Journal.new(0x200_u64,
       Matter::Controller::AnchorTransfer::Stage::Copied)
     workflow = Matter::Controller::AnchorTransfer::Workflow.new(source,

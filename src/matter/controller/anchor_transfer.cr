@@ -921,13 +921,13 @@ module Matter
         def rotation_complete? : Bool
           journal = @rotation_journal || return false
           validate_participants!
-          expected = @other_administrators.compact_map(&.target_node_id).sort!
-          actual = journal.rotated_administrator_node_ids.sort
-          actual == expected
+          journal.active_rotation_node_id.nil? &&
+            journal.rotated_administrator_node_ids == @other_administrators.compact_map(&.target_node_id)
         end
 
         def rotate_credentials! : Nil
           validate_participants!
+          verify_rotation_progress!
           old_root = @candidate_store.anchor_root_ca
           if old_root.empty? ||
              Crypto::MatterCertificate.public_key_from_tlv(old_root) == @bootstrap.fabric.root_public_key
@@ -942,9 +942,6 @@ module Matter
                       raise Matter::ConfigurationError.new("Anchor transfer requires identified Administrator rotations")
             if journal = @rotation_journal
               next if journal.rotated_administrator_node_ids.includes?(node_id)
-              if journal.active_rotation_node_id
-                raise Matter::CommissioningError.new("Administrator rotation needs reconciliation before retry")
-              end
               journal.persist_change!(save_rotation_journal) do |pending|
                 pending.active_rotation_node_id = node_id
               end
@@ -977,6 +974,17 @@ module Matter
             callback = @finalize_administrators ||
                        raise Matter::ConfigurationError.new("Anchor transfer Administrator follow-up is unavailable")
             callback.call
+          end
+        end
+
+        private def verify_rotation_progress! : Nil
+          journal = @rotation_journal || return
+          if journal.active_rotation_node_id
+            raise Matter::CommissioningError.new("Administrator rotation needs reconciliation before retry")
+          end
+          completed = journal.rotated_administrator_node_ids
+          unless completed == @other_administrators.first(completed.size).compact_map(&.target_node_id)
+            raise Matter::CommissioningError.new("Administrator journal differs from the configured rotation order")
           end
         end
 
