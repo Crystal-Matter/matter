@@ -618,7 +618,7 @@ describe "Joint Fabric Administrator promotion reconciliation evidence" do
     device.try(&.shutdown!)
   end
 
-  it "rejects a frozen Anchor snapshot with a different root" do
+  it "requires the frozen Anchor root and exact Administrator rotation order for promotion" do
     device = InspectableJointFabricAdministratorDevice.new(storage: Matter::Storage::Memory.new,
       ip_addresses: [Socket::IPAddress.new("127.0.0.1", 0)], port: 0)
     old_fabric = jfa_reuse_test_fabric(0xA100_u64, 0xA103_u64)
@@ -630,8 +630,26 @@ describe "Joint Fabric Administrator promotion reconciliation evidence" do
     source.anchor_node_id = 0xA102_u64
     journal = Matter::Controller::AnchorTransfer::Journal.new(old_fabric.node_id,
       Matter::Controller::AnchorTransfer::Stage::Promoting)
+    admins = [0xA104_u64, old_fabric.node_id, 0xA102_u64].map do |node_id|
+      Matter::Cluster::JointFabricDatastore::DatastoreAdministratorInformationEntryStruct.new(
+        node_id, "Administrator", 0xFFF1_u16, Bytes[1])
+    end
+    source.admin_list = admins
+    journal.rotated_administrator_node_ids = [0xA104_u64, 0xA102_u64]
     device.verify_frozen_transfer_source_for_spec(journal, source, 0xA102_u64, old_fabric)
 
+    journal.rotated_administrator_node_ids.reverse!
+    expect_raises(Matter::AuthenticationError, /rotation order/) do
+      device.verify_frozen_transfer_source_for_spec(journal, source, 0xA102_u64, old_fabric)
+    end
+    journal.rotated_administrator_node_ids.reverse!
+    [admins.first(2), [admins.first, admins.last], admins + [admins.first]].each do |invalid|
+      source.admin_list = invalid
+      expect_raises(Matter::AuthenticationError, /AdminList/) do
+        device.verify_frozen_transfer_source_for_spec(journal, source, 0xA102_u64, old_fabric)
+      end
+    end
+    source.admin_list = admins
     source.anchor_root_ca = Bytes[1_u8]
     expect_raises(Matter::AuthenticationError, /expected frozen transfer/) do
       device.verify_frozen_transfer_source_for_spec(journal, source, 0xA102_u64, old_fabric)
