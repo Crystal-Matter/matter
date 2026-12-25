@@ -1328,6 +1328,39 @@ describe Matter::Controller::AnchorTransfer::Workflow do
     journal.rotated_administrator_node_ids.should be_empty
   end
 
+  it "rejects invalid, candidate and already completed rotation targets without clearing recovery state" do
+    candidate = 0x200_u64
+    completed = 0x100_u64
+    key = Matter::Crypto::StandardCrypto.new.create_key_pair
+    fabric = Matter::Fabric.new(0xB100_u64, 1_u8, 0xB102_u64, key.public_key,
+      Bytes[1_u8], key, Bytes.new(Matter::Fabric::IPK_SIZE, 0xA5_u8),
+      intermediate_cert: Bytes[2_u8])
+    targets = [0_u64, Matter::DataType::NodeId::JOINT_FABRIC_EXCLUSIVE_MAXIMUM, candidate, fabric.node_id, completed]
+    targets.each do |target|
+      journal = Matter::Controller::AnchorTransfer::Journal.new(candidate, TransferStage::Rotating)
+      journal.capture_candidate_credential!(fabric)
+      journal.active_rotation_node_id = target
+      journal.rotated_administrator_node_ids << completed
+      saved = [] of TransferStage
+      workflow = Matter::Controller::AnchorTransfer::Workflow.new(committed_anchor_store,
+        FakeAnchorPort.new, FakeAnchorMigration.new, -> { true },
+        ->(state : Matter::Controller::AnchorTransfer::Journal) { saved << state.stage; nil }, journal)
+
+      [false, true].each do |outcome|
+        expect_raises(Matter::ConfigurationError, /Invalid Administrator rotation reconciliation/) do
+          workflow.reconcile_rotation!(target, completed: outcome)
+        end
+      end
+      expect_raises(Matter::ConfigurationError, /Invalid completed Administrator rotation reconciliation/) do
+        workflow.reconcile_completed_rotation!(target)
+      end
+      saved.should be_empty
+      journal.stage.should eq(TransferStage::Rotating)
+      journal.active_rotation_node_id.should eq(target)
+      journal.rotated_administrator_node_ids.should eq([completed])
+    end
+  end
+
   it "persists a completed Administrator rotation and resumable stage atomically" do
     store = committed_anchor_store
     journal = Matter::Controller::AnchorTransfer::Journal.new(0x200_u64, TransferStage::Rotating)
