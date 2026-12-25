@@ -770,21 +770,22 @@ coverage are tracked below and in `docs/official_joint_fabric_certification.md`.
 ## Official SDK certification runner
 
 `e2e/interop/sdk_jfadmin_certification.py` launches a fresh Crystal JFA and
-runs connectedhomeip v1.6.0.0's `TC_JFADMIN_1_2.py` with the SDK Python
+runs connectedhomeip's `TC_JFADMIN_1_2.py` with the SDK Python
 controller. It supplies the device's generated setup code and discriminator,
 and retains the SDK and device logs under
 `tmp/interop-jfadmin-certification`. The Linux workflow
 `.github/workflows/sdk-jfadmin-certification.yml` builds the SDK Python
-controller from the tagged source and runs this case on pull requests that
+controller separately from v1.6.0.0 and v1.6.1.0 and runs this case on pull requests that
 change the JFA implementation. The case covers the JFA command and fail-safe
 sequence before Joint Commissioning; it does not cover the controller's JCM
 or the Datastore scenarios. The runner inserts one missing `jf_admin = None`
-initialization into the v1.6.0.0 test copy for its non-CI teardown path; the
+initialization into the test copy for both tags for non-CI teardown. The
 certification steps and assertions are unchanged.
 The [integrated SDK run](https://github.com/Crystal-Matter/matter/actions/runs/39691585152)
 passed `TC_JFADMIN_1_2` against the merged Crystal JFA.
 
-The same workflow's opt-in `opcreds` case runs the unmodified Matter 1.6
+The same workflow runs the `opcreds` case on pull requests and allows
+selecting it separately on manual runs. It uses the unmodified Matter 1.6
 `TC_OPCREDS_3_8.py` against a freshly commissioned Crystal JFA. The
 [SDK run](https://github.com/Crystal-Matter/matter/actions/runs/39859190491)
 passed all steps 0–28 with two requested tests passed and zero skips. It covers
@@ -792,11 +793,11 @@ live AddNOC and UpdateNOC rollback, VID/VVS updates, subscriptions, and
 CommissioningComplete. File-backed crash recovery and the joined JFA
 completion transaction have separate local regressions above.
 
-`e2e/interop/sdk_jf_cert_matrix.py` runs the official SDK v1.6.0.0
+`e2e/interop/sdk_jf_cert_matrix.py` runs the official SDK v1.6.0.0 and v1.6.1.0
 `TC_JFADMIN_1_1`, `1_4`, and `TC_JFDS_2_1` through `2_3` scripts unchanged
 against Crystal. `TC_JFDS_2_4` inherits every official step and assertion but
 converts the SDK fixture's 410-byte X.509 DER ICAC input to Matter TLV before
-AddAdmin's 400-byte field. The dedicated Linux workflow passed all six cases.
+AddAdmin's 400-byte field. The Linux workflows upload separate logs per SDK tag.
 The [integrated matrix run](https://github.com/Crystal-Matter/matter/actions/runs/39688721274)
 passed all six cases against the expanded two-controller Joint Fabric E2E
 branch, which was subsequently merged as PR #112.

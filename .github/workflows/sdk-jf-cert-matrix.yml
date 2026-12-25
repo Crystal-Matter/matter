@@ -15,6 +15,12 @@ jobs:
   official-jfadmin-and-jfds:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk-tag: [v1.6.0.0, v1.6.1.0]
+    env:
+      MATTER_SDK_TAG: ${{ matrix.sdk-tag }}
     steps:
       - uses: actions/checkout@v5
       - uses: crystal-lang/install-crystal@v1
@@ -42,7 +48,7 @@ jobs:
       - name: Build official Matter 1.6 JFC and Python controller
         timeout-minutes: 105
         run: |
-          git clone --depth 1 --branch v1.6.0.0 \
+          git clone --depth 1 --branch "$MATTER_SDK_TAG" \
             https://github.com/project-chip/connectedhomeip.git tmp/connectedhomeip
           cd tmp/connectedhomeip
           ./scripts/checkout_submodules.py --shallow --platform linux
@@ -83,6 +89,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: official-jf-cert-matrix-logs
+          name: official-jf-cert-matrix-logs-${{ matrix.sdk-tag }}
           path: tmp/interop-jf-cert-matrix/
           if-no-files-found: warn
