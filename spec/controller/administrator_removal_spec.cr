@@ -457,7 +457,7 @@ describe Matter::Controller::AdministratorRemoval::Workflow do
       administrator_cat_version: 2_u16)
     saved = [] of Matter::Controller::AdministratorRemoval::Stage
     outgoing_consent = false
-    workflow = Matter::Controller::AdministratorRemoval::Workflow.new(datastore, 0x100_u64, [0x200_u64, 0x400_u64], port,
+    workflow = Matter::Controller::AdministratorRemoval::Workflow.new(datastore, 0x100_u64, [0x400_u64, 0x200_u64], port,
       -> { true }, -> { outgoing_consent },
       ->(state : Matter::Controller::AdministratorRemoval::Journal) { saved << state.stage; nil }, journal)
 
@@ -649,6 +649,55 @@ describe Matter::Controller::AdministratorRemoval::Workflow do
     workflow.run
     port.events.should eq(["Anchor UpdateNOC", "Participant 200 UpdateNOC"])
     workflow.journal.stage.should eq(RemovalStage::Completed)
+  end
+
+  it "blocks premature and unresolved participant progress before Anchor rotation" do
+    datastore = removal_datastore
+    datastore.admin_list = datastore.admin_list.reject(&.node_id.==(0x300_u64))
+    port = FakeAdministratorRemovalPort.new
+    saved = [] of RemovalStage
+    save = ->(state : Matter::Controller::AdministratorRemoval::Journal) { saved << state.stage; nil }
+    journal = Matter::Controller::AdministratorRemoval::Journal.new(0x300_u64,
+      RemovalStage::DatastoreRemoved, rotated_nodes: [0x200_u64], administrator_cat_version: 2_u16,
+      prior_administrator_cat_version: 1_u16, remaining_admin_entries: removal_remaining_admin_entries(datastore))
+    workflow = Matter::Controller::AdministratorRemoval::Workflow.new(datastore, 0x100_u64,
+      [0x200_u64], port, -> { true }, -> { true }, save, journal)
+    expect_raises(Matter::CommissioningError, /Participant progress/) { workflow.run }
+
+    journal.stage = RemovalStage::AnchorRotated
+    journal.active_node_id = 0x200_u64
+    resumed = Matter::Controller::AdministratorRemoval::Workflow.new(datastore, 0x100_u64,
+      [0x200_u64], port, -> { true }, -> { true }, save, journal)
+    expect_raises(Matter::CommissioningError, /Participant progress/) { resumed.run }
+    saved.should be_empty
+    port.events.should be_empty
+  end
+
+  it "requires removal progress to follow the frozen Administrator order before skipping participants" do
+    datastore = removal_datastore
+    datastore.admin_list = datastore.admin_list.reject(&.node_id.==(0x300_u64))
+    datastore.admin_list += [Matter::Cluster::JointFabricDatastore::DatastoreAdministratorInformationEntryStruct.new(
+      0x400_u64, "Fourth", 0xFFF2_u16, Bytes[4])]
+    port = FakeAdministratorRemovalPort.new
+    saved = [] of RemovalStage
+    save = ->(state : Matter::Controller::AdministratorRemoval::Journal) { saved << state.stage; nil }
+    journal = Matter::Controller::AdministratorRemoval::Journal.new(0x300_u64,
+      RemovalStage::AnchorRotated, remaining_admin_entries: removal_remaining_admin_entries(datastore))
+    [[0x400_u64], [0x200_u64, 0x200_u64], [0x999_u64]].each do |progress|
+      journal.rotated_nodes = progress
+      workflow = Matter::Controller::AdministratorRemoval::Workflow.new(datastore, 0x100_u64,
+        [0x400_u64, 0x200_u64], port, -> { true }, -> { true }, save, journal)
+      expect_raises(Matter::CommissioningError, /rotation order/) { workflow.run }
+    end
+    saved.should be_empty
+    port.events.should be_empty
+
+    journal.rotated_nodes = [0x200_u64]
+    resumed = Matter::Controller::AdministratorRemoval::Workflow.new(datastore, 0x100_u64,
+      [0x400_u64, 0x200_u64], port, -> { true }, -> { true }, save, journal)
+    resumed.run
+    port.events.should eq(["Participant 400 UpdateNOC"])
+    resumed.journal.rotated_nodes.should eq([0x200_u64, 0x400_u64])
   end
 
   it "does not rotate an Administrator added after removal was journaled" do

@@ -188,6 +188,7 @@ module Matter
                Stage::RotatingAnchor, Stage::RotatingParticipant)
             raise Matter::CommissioningError.new("Administrator removal stage #{@journal.stage} needs reconciliation")
           end
+          verify_participant_progress!
           verify_anchor_identity! unless @journal.stage.ready?
           if @journal.stage.in?(Stage::DatastoreRemoved, Stage::AnchorRotated)
             verify_remaining_admins_after_restart!
@@ -510,6 +511,12 @@ module Matter
           end
         end
 
+        private def verify_participant_progress! : Nil
+          if @journal.active_node_id || (!@journal.stage.anchor_rotated? && !@journal.rotated_nodes.empty?)
+            raise Matter::CommissioningError.new("Participant progress conflicts with Administrator removal stage")
+          end
+        end
+
         private def verify_anchor_identity! : Nil
           unless @datastore.anchor_node_id == @anchor_node_id
             raise Matter::AuthenticationError.new("Removal Datastore belongs to another Anchor")
@@ -575,10 +582,11 @@ module Matter
           unless @journal.outgoing_admin_entry == outgoing_entry!
             raise Matter::CommissioningError.new("Outgoing Administrator changed since removal was prepared")
           end
-          remaining_entries = @datastore.admin_list.reject(&.node_id.==(@journal.outgoing_node_id)).map(&.to_slice)
-          unless @journal.remaining_admin_entries == remaining_entries
+          remaining = @datastore.admin_list.reject(&.node_id.==(@journal.outgoing_node_id))
+          unless @journal.remaining_admin_entries == remaining.map(&.to_slice)
             raise Matter::CommissioningError.new("Anchor Datastore remaining AdminList changed during removal")
           end
+          restore_participant_order!(remaining.map(&.node_id).reject(&.==(@anchor_node_id)))
         end
 
         # A resumed removal must rotate exactly the Administrators captured
@@ -594,12 +602,22 @@ module Matter
             raise Matter::CommissioningError.new("Administrator removal remaining AdminList changed after restart")
           end
           node_ids = @datastore.admin_list.map(&.node_id)
-          expected_participants = node_ids.reject(&.==(@anchor_node_id))
-          unless node_ids.count(@anchor_node_id) == 1 &&
-                 node_ids.uniq.size == node_ids.size &&
-                 @remaining_nodes.sort == expected_participants.sort
+          unless node_ids.count(@anchor_node_id) == 1 && node_ids.uniq.size == node_ids.size
             raise Matter::CommissioningError.new("Administrator removal remaining participant set changed after restart")
           end
+          restore_participant_order!(node_ids.reject(&.==(@anchor_node_id)))
+        end
+
+        # No-effect reconciliation checks the prefix of the frozen AdminList,
+        # so a caller's enumeration order must not determine rotation order.
+        private def restore_participant_order!(participants : Array(UInt64)) : Nil
+          unless @remaining_nodes.sort == participants.sort
+            raise Matter::CommissioningError.new("Administrator removal remaining participant set changed after restart")
+          end
+          unless @journal.rotated_nodes == participants.first(@journal.rotated_nodes.size)
+            raise Matter::CommissioningError.new("Participant rotation order differs from frozen removal journal")
+          end
+          @remaining_nodes = participants
         end
       end
 
