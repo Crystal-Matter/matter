@@ -2033,7 +2033,7 @@ describe Matter::Controller::AnchorTransfer::RotationMigration do
     im.try(&.close)
   end
 
-  it "refuses a transfer snapshot when rotations omit an Administrator" do
+  it "refuses a transfer snapshot without changing the candidate when participants are invalid" do
     source = committed_anchor_store
     source.status = TransferDatastore::DatastoreStatusEntryStruct.new(
       TransferDatastore::DatastoreStateEnum::DeletePending, 0_u32, 0_u8)
@@ -2050,14 +2050,31 @@ describe Matter::Controller::AnchorTransfer::RotationMigration do
     events = [] of String
     other = FakeCredentialTransition.new("old Anchor", events, 0x100_u64)
     candidate = FakeCredentialTransition.new("candidate", events, 0x200_u64)
+    store = committed_anchor_store
+    store.friendly_name = "original"
+    rotations = [other.as(Matter::Controller::AnchorTransfer::CredentialTransition)]
     migration = Matter::Controller::AnchorTransfer::RotationMigration.new(
       im, session, Socket::IPAddress.new("127.0.0.1", 5540), 1_u16,
-      committed_anchor_store, 0x200_u64, bootstrap,
-      [other.as(Matter::Controller::AnchorTransfer::CredentialTransition)], candidate,
+      store, 0x200_u64, bootstrap,
+      rotations, candidate,
       -> { events << "persist"; nil }, -> { events << "advertise"; nil },
       finalize_administrators: -> { events << "follow-up"; nil })
 
     expect_raises(Matter::ConfigurationError, /every other Datastore Administrator/) { migration.copy_datastore! }
+    store.friendly_name.should eq("original")
+    rotations.unshift(FakeCredentialTransition.new("peer", events, 0x300_u64))
+    expect_raises(Matter::ConfigurationError, /AdminList order/) { migration.copy_datastore! }
+    store.admin_list.should be_empty
+
+    reserved = Matter::DataType::NodeId::JOINT_FABRIC_EXCLUSIVE_MAXIMUM
+    im.remote_admin_list = [source.admin_list.first,
+                            TransferDatastore::DatastoreAdministratorInformationEntryStruct.new(reserved, "reserved", 1_u16, Bytes[2]),
+                            source.admin_list.last]
+    rotations.shift
+    rotations << FakeCredentialTransition.new("reserved", events, reserved)
+    expect_raises(Matter::ConfigurationError, /valid Administrator/) { migration.copy_datastore! }
+    store.admin_list.should be_empty
+    store.friendly_name.should eq("original")
     events.should be_empty
   ensure
     im.try(&.close)

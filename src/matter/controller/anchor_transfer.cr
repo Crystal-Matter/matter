@@ -881,9 +881,9 @@ module Matter
         def copy_datastore! : Nil
           source = Snapshot.read_remote(@old_anchor_im, @old_anchor_session,
             @old_anchor_peer, @old_anchor_endpoint)
+          validate_participants!(source, @candidate_old_node_id || @candidate_node_id)
           Snapshot.copy!(source, @candidate_store, @candidate_node_id,
             @candidate_old_node_id, @candidate_administrator)
-          validate_participants!
           # The snapshot belongs to the old Anchor fabric. The promoted Anchor
           # must advertise the IPK of its newly bootstrapped fabric after restart.
           keys = @bootstrap.fabric.ipk_epoch_keys
@@ -988,22 +988,23 @@ module Matter
           end
         end
 
-        private def validate_participants! : Nil
+        private def validate_participants!(store : Datastore = @candidate_store, candidate_id : UInt64 = @candidate_node_id) : Nil
           unless @candidate_rotation.target_node_id == @candidate_node_id
             raise Matter::ConfigurationError.new("Anchor transfer candidate rotation targets the wrong Administrator")
           end
-          administrators = @candidate_store.admin_list.map(&.node_id)
-          unless administrators.count(@candidate_node_id) == 1 && administrators.uniq.size == administrators.size
-            raise Matter::ConfigurationError.new("Transferred Datastore must contain one candidate Anchor and unique Administrator Node IDs")
+          administrators = store.admin_list.map(&.node_id)
+          unless DataType::NodeId.valid_joint_fabric?(@candidate_node_id) &&
+                 administrators.all? { |id| DataType::NodeId.valid_joint_fabric?(id) } &&
+                 administrators.count(candidate_id) == 1 && administrators.uniq.size == administrators.size
+            raise Matter::ConfigurationError.new("Transferred Datastore must contain one candidate Anchor and unique, valid Administrator Node IDs")
           end
-          expected = administrators.reject(&.==(@candidate_node_id)).sort!
+          expected = administrators.reject(&.==(candidate_id))
           actual_ids = @other_administrators.map(&.target_node_id)
           if actual_ids.any?(Nil)
             raise Matter::ConfigurationError.new("Anchor transfer requires identified Administrator rotations")
           end
-          actual = actual_ids.compact.sort!
-          unless actual == expected
-            raise Matter::ConfigurationError.new("Anchor transfer rotations must cover every other Datastore Administrator")
+          unless actual_ids == expected
+            raise Matter::ConfigurationError.new("Anchor transfer rotations must cover every other Datastore Administrator in AdminList order")
           end
         end
 
