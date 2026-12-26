@@ -55,6 +55,15 @@ module Matter
         def initialize(@candidate_node_id : UInt64, @stage : Stage = Stage::Ready)
         end
 
+        # Copied can also be reached by reconciling an interrupted rotation,
+        # so only earlier stages must have no participant progress.
+        def verify_rotation_stage! : Nil
+          return unless @stage.in?(Stage::Ready, Stage::Requesting, Stage::Requested, Stage::Copying)
+          if @active_rotation_node_id || !@rotated_administrator_node_ids.empty?
+            raise Matter::CommissioningError.new("Anchor transfer has rotation progress before Datastore copy")
+          end
+        end
+
         getter source_anchor_node_id : UInt64? = nil
         getter source_fabric_id : UInt64? = nil
         getter source_root_public_key : Bytes? = nil
@@ -1052,6 +1061,7 @@ module Matter
         end
 
         def run : Nil
+          @journal.verify_rotation_stage!
           if in_progress?(@journal.stage)
             raise Matter::CommissioningError.new("Anchor transfer stage #{@journal.stage} needs reconciliation before retry")
           end
@@ -1098,6 +1108,7 @@ module Matter
         # the interrupted stage either finished or did not run. Only a stable
         # state is accepted for the next run.
         def reconcile!(stable_stage : Stage) : Nil
+          @journal.verify_rotation_stage!
           if @journal.active_rotation_node_id
             raise Matter::CommissioningError.new("Administrator rotation needs reconciliation before transfer stage reconciliation")
           end
@@ -1135,6 +1146,7 @@ module Matter
                                             remote_state : Datastore::DatastoreStateEnum,
                                             save : SaveJournal,
                                             witnessed_requester_node_id : UInt64? = nil) : Journal
+          journal.verify_rotation_stage!
           unless journal.stage.requesting?
             raise Matter::ConfigurationError.new("Anchor transfer is not awaiting request reconciliation")
           end

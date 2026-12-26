@@ -1496,6 +1496,36 @@ describe Matter::Controller::AnchorTransfer::Workflow do
     workflow.journal.stage.should eq(Matter::Controller::AnchorTransfer::Stage::Completed)
   end
 
+  it "rejects rotation evidence before the Datastore copy is confirmed" do
+    [TransferStage::Ready, TransferStage::Requesting, TransferStage::Requested, TransferStage::Copying].each do |stage|
+      journal = Matter::Controller::AnchorTransfer::Journal.new(0x200_u64, stage)
+      journal.rotated_administrator_node_ids = [0x100_u64]
+      port = FakeAnchorPort.new
+      migration = FakeAnchorMigration.new
+      saved = [] of TransferStage
+      workflow = Matter::Controller::AnchorTransfer::Workflow.new(committed_anchor_store,
+        port, migration, -> { true },
+        ->(state : Matter::Controller::AnchorTransfer::Journal) { saved << state.stage; nil }, journal)
+
+      expect_raises(Matter::CommissioningError, /before Datastore copy/) do
+        if stage.copying?
+          workflow.reconcile!(TransferStage::Copied)
+        elsif stage.requesting?
+          workflow.reconcile_request!(TransferDatastore::DatastoreStateEnum::Committed)
+        else
+          workflow.run
+        end
+      end
+      journal.rotated_administrator_node_ids.clear
+      journal.active_rotation_node_id = 0x100_u64
+      expect_raises(Matter::CommissioningError, /before Datastore copy/) { workflow.run }
+      journal.stage.should eq(stage)
+      saved.should be_empty
+      port.calls.should be_empty
+      migration.calls.should be_empty
+    end
+  end
+
   it "keeps Copying unresolved when the proved Copied journal save fails" do
     journal = Matter::Controller::AnchorTransfer::Journal.new(0x200_u64, TransferStage::Copying)
     durable = Matter::Controller::AnchorTransfer::Journal.from_document(journal.to_document)
