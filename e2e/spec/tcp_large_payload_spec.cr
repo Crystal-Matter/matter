@@ -65,16 +65,20 @@ describe "official SDK TCP large-payload interoperability" do
         File.rename("#{trigger}.tmp", trigger)
         TcpLargePayloadE2E.wait_for_output(ack, 10.seconds) { |value| value == nonce }
 
+        report_pattern = /\[E:(\d+[ir])\b[^\n]*\bMsg RX\b[^\n]*\(IM:ReportData\) \(B:(\d+)\)/
+        status_pattern = /\[E:(\d+[ir])\b[^\n]*\bMsg TX\b[^\n]*\(IM:StatusResponse\)/
         output = TcpLargePayloadE2E.wait_for_output(log_path, 20.seconds) do |text|
+          # chip-tool prints the last value before sending the final status.
+          # Include the initial report and response on both sides of the count.
           text.scan(/\bValue:\s*Update \d{6}/).size >= TcpLargePayloadE2E::LABEL_COUNT &&
-            text.scan(/\bMsg TX\b[^\n]*\(IM:StatusResponse\)/).size > 2
+            text.scan(status_pattern).size >= text.scan(report_pattern).size
         end
         values = [] of String
         output.scan(/\bValue:\s*(Update \d{6})/) { |match| values << match[1] }
         values.should eq(Array.new(TcpLargePayloadE2E::LABEL_COUNT) { |i| "Update #{i.to_s.rjust(6, '0')}" }), output
 
         reports = [] of Tuple(String, Int32)
-        output.scan(/\[E:(\d+[ir])\b[^\n]*\bMsg RX\b[^\n]*\(IM:ReportData\) \(B:(\d+)\)/) do |match|
+        output.scan(report_pattern) do |match|
           reports << {match[1], match[2].to_i}
         end
         reports.size.should be > 2, output # Initial report plus multiple update chunks.
@@ -84,7 +88,7 @@ describe "official SDK TCP large-payload interoperability" do
         reports.max_of(&.[1]).should be < TcpLargePayloadE2E::UDP_PACKET_LIMIT, output
 
         status_exchanges = [] of String
-        output.scan(/\[E:(\d+[ir])\b[^\n]*\bMsg TX\b[^\n]*\(IM:StatusResponse\)/) do |match|
+        output.scan(status_pattern) do |match|
           status_exchanges << match[1]
         end
         status_exchanges.count(update_exchange).should eq(reports.size - 1), output
