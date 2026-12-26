@@ -1153,7 +1153,10 @@ proofs ([DCL client guidance](https://github.com/zigbee-alliance/distributed-com
    across a migration retry. AddNOC, CommissioningComplete and RemoveFabric
    counts must stay unchanged, and a fresh CASE session on A must show only
    the migrated fabric and its certificate chain.
-   It covers a rollback-start restart before Anchor
+   On the rollback path, B resumes a committed registration after losing
+   its acknowledgement. After restart B rejects a duplicate resume and
+   retains `AnchorNodeAdded` without repeating AddNOC. The scenario also
+   covers a rollback-start restart before Anchor
    RemoveNode and recovery after the rollback removal commands. Once B
    reconciles rollback of a committed Anchor entry, it restarts and retries
    the same migration. The test checks that the journal stays at `RolledBack`,
