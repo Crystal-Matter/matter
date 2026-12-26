@@ -1468,10 +1468,57 @@ describe "three provisioned Joint Fabric Administrators" do
       sdk_fail_safe_max.should be > 0_u16
       sdk_recovery_interval = (sdk_fail_safe_max.to_i64 +
                                Matter::Controller::Commissioning::Commissioner::FAIL_SAFE_RECOVERY_GRACE_SECONDS).seconds
-      # The SDK acknowledged completion, but B stopped before its migration
-      # journal recorded that fact. Use a separate identity for this rollback.
+      sdk_device_fabrics = ->(client : Matter::Controller::Client) {
+        session = Matter::Controller::Pairing::CasePairing.new.pair(client,
+          sdk_peer, joiner_bootstrap.fabric,
+          peer_node_id: SDK_MIGRATION_OLD_NODE_ID, timeout: E2E::COMMAND_TIMEOUT)
+        report = joiner_im.read_attribute(session: session, peer: sdk_peer,
+          endpoint_id: Matter::Node::ROOT_ENDPOINT_ID,
+          cluster_id: Matter::Cluster::OperationalCredentials::CLUSTER_ID,
+          attribute_id: Matter::Cluster::OperationalCredentials::ATTR_FABRICS,
+          fabric_filtered: false)
+        data = report.attribute_reports.as(Array(Matter::InteractionModel::AttributeReportIB))
+          .first.attribute_data.as(Matter::InteractionModel::AttributeDataIB).data.as(TLV::Any)
+        Array(Matter::Cluster::OperationalCredentials::Tlv::FabricDescriptor).from_tlv(data.to_slice)
+          .map { |fabric| {fabric.fabric_id, fabric.root_public_key, fabric.node_id} }
+      }
+      sdk_original_identity = {joiner_bootstrap.fabric.fabric_id, joiner_bootstrap.fabric.root_public_key, SDK_MIGRATION_OLD_NODE_ID}
       sdk_add_noc_path = File.join(E2E::LOG_DIR,
         "official-jf-migration-target-#{ENV.fetch("MATTER_E2E_RUN_ID", "manual")}.completion_reply_loss.add_noc")
+      # This rollback removed a committed Anchor NodeList entry as well as
+      # the new fabric. A retry after restart must leave both absent.
+      rollback_add_noc_count = File.read(sdk_add_noc_path)
+      joiner.restart!
+      registered_rollback_command = ->(operation : String) {
+        jfa_command("matter_joint_fabric_joiner",
+          MatterJointFabricAdministrator::Device::CommandRequest.new(operation, SDK_MIGRATION_OLD_NODE_ID,
+            fabric_id: anchor_bootstrap.fabric.fabric_id,
+            root_public_key: anchor_bootstrap.fabric.root_public_key,
+            anchor_node_id: SDK_ROLLBACK_ANCHOR_NODE_ID, nonce: Random::Secure.hex(8),
+            peer_address: sdk_address, peer_port: E2E::DEVICE_PORT))
+      }
+      registered_rollback_command.call("inspect-device-migration-stage").inspected_migration_stage.should eq(
+        Matter::Controller::JointFabricDeviceMigration::Stage::RolledBack.value)
+      rollback_retry = registered_rollback_command.call("migrate-device")
+      rollback_retry.status.should eq("ok"), rollback_retry.error.to_s
+      registered_rollback_command.call("inspect-device-migration-stage").inspected_migration_stage.should eq(
+        Matter::Controller::JointFabricDeviceMigration::Stage::RolledBack.value)
+      registered_rollback_command.call("inspect-controller-migration-node").inspected_controller_migration_node_present.should be_false
+      File.read(sdk_add_noc_path).should eq(rollback_add_noc_count)
+      sdk_device_fabrics.call(joiner_client).should eq([sdk_original_identity])
+      jfa_node_list(anchor_im, anchor_session, anchor_peer,
+        MatterJointFabricAdministrator::Device::ANCHOR_JFA_ENDPOINT_ID)
+        .any?(&.node_id.==(SDK_ROLLBACK_ANCHOR_NODE_ID)).should be_false
+      joiner_session = Matter::Controller::Pairing::CasePairing.new.pair(joiner_client,
+        joiner_peer, joiner_bootstrap.fabric,
+        peer_node_id: 0xB102_u64, timeout: E2E::COMMAND_TIMEOUT)
+      jfa_node_list(joiner_im, joiner_session, joiner_peer,
+        MatterJointFabricAdministrator::Device::BOOTSTRAP_JFA_ENDPOINT_ID).any? do |entry|
+        entry.node_id == SDK_MIGRATION_OLD_NODE_ID && entry.commissioning_status_entry.state.committed?
+      end.should be_true
+
+      # The SDK acknowledged completion, but B stopped before its migration
+      # journal recorded that fact. Use a separate identity for this rollback.
       File.delete?(sdk_add_noc_path)
       pre_ack_command = ->(operation : String) {
         jfa_command("matter_joint_fabric_joiner",
@@ -1514,21 +1561,6 @@ describe "three provisioned Joint Fabric Administrators" do
       Matter::Controller::Pairing::CasePairing.new.pair(anchor_client,
         sdk_peer, anchor_bootstrap.fabric,
         peer_node_id: SDK_PRE_ACK_ANCHOR_NODE_ID, timeout: E2E::COMMAND_TIMEOUT)
-      sdk_device_fabrics = ->(client : Matter::Controller::Client) {
-        session = Matter::Controller::Pairing::CasePairing.new.pair(client,
-          sdk_peer, joiner_bootstrap.fabric,
-          peer_node_id: SDK_MIGRATION_OLD_NODE_ID, timeout: E2E::COMMAND_TIMEOUT)
-        report = joiner_im.read_attribute(session: session, peer: sdk_peer,
-          endpoint_id: Matter::Node::ROOT_ENDPOINT_ID,
-          cluster_id: Matter::Cluster::OperationalCredentials::CLUSTER_ID,
-          attribute_id: Matter::Cluster::OperationalCredentials::ATTR_FABRICS,
-          fabric_filtered: false)
-        data = report.attribute_reports.as(Array(Matter::InteractionModel::AttributeReportIB))
-          .first.attribute_data.as(Matter::InteractionModel::AttributeDataIB).data.as(TLV::Any)
-        Array(Matter::Cluster::OperationalCredentials::Tlv::FabricDescriptor).from_tlv(data.to_slice)
-          .map { |fabric| {fabric.fabric_id, fabric.root_public_key, fabric.node_id} }
-      }
-      sdk_original_identity = {joiner_bootstrap.fabric.fabric_id, joiner_bootstrap.fabric.root_public_key, SDK_MIGRATION_OLD_NODE_ID}
       pre_ack_a = {anchor_bootstrap.fabric.fabric_id, anchor_bootstrap.fabric.root_public_key, SDK_PRE_ACK_ANCHOR_NODE_ID}
       sdk_device_fabrics.call(joiner_client).sort_by(&.[2]).should eq([pre_ack_a, sdk_original_identity].sort_by(&.[2]))
       pre_ack_started = Time.instant
