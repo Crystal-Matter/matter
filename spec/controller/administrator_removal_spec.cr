@@ -576,6 +576,33 @@ describe Matter::Controller::AdministratorRemoval::Workflow do
     end
   end
 
+  it "rejects saved participant progress when reconciling earlier removal stages" do
+    saved = [] of RemovalStage
+    save = ->(state : Matter::Controller::AdministratorRemoval::Journal) { saved << state.stage; nil }
+    transitions = [
+      {RemovalStage::RemovingFabric, RemovalStage::Ready, RemovalStage::FabricRemoved},
+      {RemovalStage::RemovingDatastore, RemovalStage::FabricRemoved, RemovalStage::DatastoreRemoved},
+      {RemovalStage::RotatingAnchor, RemovalStage::DatastoreRemoved, RemovalStage::AnchorRotated},
+    ]
+    transitions.each do |pending, before, after|
+      journal = Matter::Controller::AdministratorRemoval::Journal.new(0x300_u64, pending)
+      [before, after].each do |destination|
+        journal.active_node_id = 0x200_u64
+        expect_raises(Matter::ConfigurationError, /Invalid Administrator removal reconciliation/) do
+          Matter::Controller::AdministratorRemoval::Workflow.reconcile_journal!(journal, destination, save)
+        end
+        journal.active_node_id = nil
+        journal.rotated_nodes = [0x200_u64]
+        expect_raises(Matter::ConfigurationError, /Invalid Administrator removal reconciliation/) do
+          Matter::Controller::AdministratorRemoval::Workflow.reconcile_journal!(journal, destination, save)
+        end
+        journal.stage.should eq(pending)
+        journal.rotated_nodes.clear
+      end
+    end
+    saved.should be_empty
+  end
+
   it "rejects participant completion metadata while reconciling RemoveFabric" do
     journal = Matter::Controller::AdministratorRemoval::Journal.new(0x300_u64,
       RemovalStage::RemovingFabric)
