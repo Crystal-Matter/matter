@@ -1247,20 +1247,35 @@ describe "three provisioned Joint Fabric Administrators" do
           fabric.root_public_key == joiner_bootstrap.fabric.root_public_key &&
           fabric.node_id == SDK_MIGRATION_OLD_NODE_ID
       end.should be_true
-      sdk_rollback_registered = jfa_command("matter_joint_fabric_joiner",
-        MatterJointFabricAdministrator::Device::CommandRequest.new("reconcile-device-migration", SDK_MIGRATION_OLD_NODE_ID,
-          fabric_id: anchor_bootstrap.fabric.fabric_id,
-          root_public_key: anchor_bootstrap.fabric.root_public_key,
-          anchor_node_id: SDK_ROLLBACK_ANCHOR_NODE_ID,
-          peer_address: sdk_address, peer_port: E2E::DEVICE_PORT))
+      registered_rollback_command = ->(operation : String) {
+        jfa_command("matter_joint_fabric_joiner",
+          MatterJointFabricAdministrator::Device::CommandRequest.new(operation, SDK_MIGRATION_OLD_NODE_ID,
+            fabric_id: anchor_bootstrap.fabric.fabric_id,
+            root_public_key: anchor_bootstrap.fabric.root_public_key,
+            anchor_node_id: SDK_ROLLBACK_ANCHOR_NODE_ID, nonce: Random::Secure.hex(8),
+            peer_address: sdk_address, peer_port: E2E::DEVICE_PORT))
+      }
+      sdk_add_noc_path = File.join(E2E::LOG_DIR,
+        "official-jf-migration-target-#{ENV.fetch("MATTER_E2E_RUN_ID", "manual")}.completion_reply_loss.add_noc")
+      # The Anchor committed the registration before B lost its acknowledgement.
+      # Exercise explicit resume here and ordinary reconciliation on the forward path.
+      registration_add_noc_count = File.read(sdk_add_noc_path)
+      sdk_rollback_registered = registered_rollback_command.call("resume-anchor-registration")
       sdk_rollback_registered.status.should eq("ok"), sdk_rollback_registered.error.to_s
-      sdk_rollback_registered_stage = jfa_command("matter_joint_fabric_joiner",
-        MatterJointFabricAdministrator::Device::CommandRequest.new("inspect-device-migration-stage", SDK_MIGRATION_OLD_NODE_ID,
-          fabric_id: anchor_bootstrap.fabric.fabric_id,
-          root_public_key: anchor_bootstrap.fabric.root_public_key,
-          anchor_node_id: SDK_ROLLBACK_ANCHOR_NODE_ID))
-      sdk_rollback_registered_stage.inspected_migration_stage.should eq(
+      registered_rollback_command.call("inspect-device-migration-stage").inspected_migration_stage.should eq(
         Matter::Controller::JointFabricDeviceMigration::Stage::AnchorNodeAdded.value)
+      joiner.restart!
+      duplicate_registration = registered_rollback_command.call("resume-anchor-registration")
+      duplicate_registration.status.should eq("error")
+      duplicate_registration.error.to_s.should contain("Anchor registration is not awaiting recovery")
+      registered_rollback_command.call("inspect-device-migration-stage").inspected_migration_stage.should eq(
+        Matter::Controller::JointFabricDeviceMigration::Stage::AnchorNodeAdded.value)
+      File.read(sdk_add_noc_path).should eq(registration_add_noc_count)
+      resumed_entries = jfa_node_list(anchor_im, anchor_session, anchor_peer,
+        MatterJointFabricAdministrator::Device::ANCHOR_JFA_ENDPOINT_ID)
+        .select(&.node_id.==(SDK_ROLLBACK_ANCHOR_NODE_ID))
+      resumed_entries.size.should eq(1)
+      resumed_entries.first.commissioning_status_entry.state.committed?.should be_true
       sdk_rollback_before_removal = jfa_command("matter_joint_fabric_joiner",
         MatterJointFabricAdministrator::Device::CommandRequest.new("rollback-device-migration", SDK_MIGRATION_OLD_NODE_ID,
           fabric_id: anchor_bootstrap.fabric.fabric_id,
@@ -1483,20 +1498,10 @@ describe "three provisioned Joint Fabric Administrators" do
           .map { |fabric| {fabric.fabric_id, fabric.root_public_key, fabric.node_id} }
       }
       sdk_original_identity = {joiner_bootstrap.fabric.fabric_id, joiner_bootstrap.fabric.root_public_key, SDK_MIGRATION_OLD_NODE_ID}
-      sdk_add_noc_path = File.join(E2E::LOG_DIR,
-        "official-jf-migration-target-#{ENV.fetch("MATTER_E2E_RUN_ID", "manual")}.completion_reply_loss.add_noc")
       # This rollback removed a committed Anchor NodeList entry as well as
       # the new fabric. A retry after restart must leave both absent.
       rollback_add_noc_count = File.read(sdk_add_noc_path)
       joiner.restart!
-      registered_rollback_command = ->(operation : String) {
-        jfa_command("matter_joint_fabric_joiner",
-          MatterJointFabricAdministrator::Device::CommandRequest.new(operation, SDK_MIGRATION_OLD_NODE_ID,
-            fabric_id: anchor_bootstrap.fabric.fabric_id,
-            root_public_key: anchor_bootstrap.fabric.root_public_key,
-            anchor_node_id: SDK_ROLLBACK_ANCHOR_NODE_ID, nonce: Random::Secure.hex(8),
-            peer_address: sdk_address, peer_port: E2E::DEVICE_PORT))
-      }
       registered_rollback_command.call("inspect-device-migration-stage").inspected_migration_stage.should eq(
         Matter::Controller::JointFabricDeviceMigration::Stage::RolledBack.value)
       rollback_retry = registered_rollback_command.call("migrate-device")
