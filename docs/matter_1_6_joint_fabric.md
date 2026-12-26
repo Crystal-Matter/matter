@@ -1154,7 +1154,11 @@ proofs ([DCL client guidance](https://github.com/zigbee-alliance/distributed-com
    counts must stay unchanged, and a fresh CASE session on A must show only
    the migrated fabric and its certificate chain.
    It covers a rollback-start restart before Anchor
-   RemoveNode and recovery after the rollback removal commands.
+   RemoveNode and recovery after the rollback removal commands. Once B
+   reconciles rollback of a committed Anchor entry, it restarts and retries
+   the same migration. The test checks that the journal stays at `RolledBack`,
+   the Anchor entry and controller record stay absent, and the SDK device
+   retains only its original fabric without another AddNOC.
 
 The opt-in `HttpDclRevocationSource` queries the v1.6 DCL
 `/dcl/pki/revocation-points/{issuerSKID}` index at an explicitly selected
