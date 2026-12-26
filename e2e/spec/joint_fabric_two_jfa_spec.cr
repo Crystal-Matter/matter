@@ -1568,7 +1568,7 @@ describe "three provisioned Joint Fabric Administrators" do
 
       # Count AddNOC only for the following attempts with the same target identity.
       File.delete?(sdk_add_noc_path)
-      ready_command = ->(operation : String) {
+      sdk_migration_command = ->(operation : String) {
         jfa_command("matter_joint_fabric_joiner",
           MatterJointFabricAdministrator::Device::CommandRequest.new(operation, SDK_MIGRATION_OLD_NODE_ID,
             fabric_id: anchor_bootstrap.fabric.fabric_id,
@@ -1577,12 +1577,12 @@ describe "three provisioned Joint Fabric Administrators" do
             peer_address: sdk_address, peer_port: E2E::DEVICE_PORT))
       }
       assert_ready_after_restart = -> {
-        duplicate = ready_command.call("reconcile-device-migration-no-effect")
+        duplicate = sdk_migration_command.call("reconcile-device-migration-no-effect")
         duplicate.status.should eq("error")
         duplicate.error.to_s.should contain("not awaiting a command outcome")
-        ready_command.call("inspect-device-migration-stage").inspected_migration_stage.should eq(
+        sdk_migration_command.call("inspect-device-migration-stage").inspected_migration_stage.should eq(
           Matter::Controller::JointFabricDeviceMigration::Stage::Ready.value)
-        ready_command.call("inspect-controller-migration-node").inspected_controller_migration_node_present.should be_false
+        sdk_migration_command.call("inspect-controller-migration-node").inspected_controller_migration_node_present.should be_false
       }
 
       # Lose B after it saves the SDK device's cumulative fail-safe deadline,
@@ -1887,13 +1887,19 @@ describe "three provisioned Joint Fabric Administrators" do
           peer_address: sdk_address, peer_port: E2E::DEVICE_PORT),
         timeout: sdk_recovery_interval + E2E::COMMAND_TIMEOUT)
       sdk_reconciled_anchor.status.should eq("ok"), sdk_reconciled_anchor.error.to_s
-      sdk_reconciled_anchor_stage = jfa_command("matter_joint_fabric_joiner",
-        MatterJointFabricAdministrator::Device::CommandRequest.new("inspect-device-migration-stage", SDK_MIGRATION_OLD_NODE_ID,
-          fabric_id: anchor_bootstrap.fabric.fabric_id,
-          root_public_key: anchor_bootstrap.fabric.root_public_key,
-          anchor_node_id: SDK_MIGRATION_ANCHOR_NODE_ID))
-      sdk_reconciled_anchor_stage.inspected_migration_stage.should eq(
+      sdk_migration_command.call("inspect-device-migration-stage").inspected_migration_stage.should eq(
         Matter::Controller::JointFabricDeviceMigration::Stage::AnchorCommissioned.value)
+      # Lose B after it saved the no-effect result for VerifyingAnchor.
+      # Resuming must verify the existing fabric without commissioning again.
+      joiner.restart!
+      duplicate_verification = sdk_migration_command.call("reconcile-device-migration-no-effect")
+      duplicate_verification.status.should eq("error")
+      duplicate_verification.error.to_s.should contain("not awaiting a command outcome")
+      sdk_migration_command.call("inspect-device-migration-stage").inspected_migration_stage.should eq(
+        Matter::Controller::JointFabricDeviceMigration::Stage::AnchorCommissioned.value)
+      sdk_anchor_identity = {anchor_bootstrap.fabric.fabric_id, anchor_bootstrap.fabric.root_public_key, SDK_MIGRATION_ANCHOR_NODE_ID}
+      sdk_device_fabrics.call(joiner_client).sort_by(&.[2]).should eq([sdk_anchor_identity, sdk_original_identity].sort_by(&.[2]))
+      File.read(sdk_add_noc_path).should eq("2")
       File.read("#{sdk_reply_loss_path}.sent").should eq("1")
       sdk_interrupted_after_verification = jfa_command("matter_joint_fabric_joiner",
         MatterJointFabricAdministrator::Device::CommandRequest.new("migrate-device", SDK_MIGRATION_OLD_NODE_ID,
@@ -1915,6 +1921,8 @@ describe "three provisioned Joint Fabric Administrators" do
           anchor_node_id: SDK_MIGRATION_ANCHOR_NODE_ID))
       sdk_verified_stage.inspected_migration_stage.should eq(
         Matter::Controller::JointFabricDeviceMigration::Stage::AnchorVerified.value)
+      File.read(sdk_add_noc_path).should eq("2")
+      File.read("#{sdk_reply_loss_path}.sent").should eq("1")
       jfa_node_list(anchor_im, anchor_session, anchor_peer,
         MatterJointFabricAdministrator::Device::ANCHOR_JFA_ENDPOINT_ID).any? do |entry|
         entry.node_id == SDK_MIGRATION_ANCHOR_NODE_ID
@@ -2030,7 +2038,6 @@ describe "three provisioned Joint Fabric Administrators" do
         File.read("#{sdk_reply_loss_path}.sent").should eq("1")
       }
       restart_at_removal_stage.call(Matter::Controller::JointFabricDeviceMigration::Stage::AnchorNodeAdded)
-      sdk_anchor_identity = {anchor_bootstrap.fabric.fabric_id, anchor_bootstrap.fabric.root_public_key, SDK_MIGRATION_ANCHOR_NODE_ID}
       sdk_device_fabrics.call(joiner_client).sort_by(&.[2]).should eq([sdk_anchor_identity, sdk_original_identity].sort_by(&.[2]))
       sdk_interrupted_removal = jfa_command("matter_joint_fabric_joiner",
         MatterJointFabricAdministrator::Device::CommandRequest.new("migrate-device", SDK_MIGRATION_OLD_NODE_ID,
