@@ -1129,7 +1129,11 @@ proofs ([DCL client guidance](https://github.com/zigbee-alliance/distributed-com
    all-clusters migration verifies the successful independent device path;
    most interruption coverage still uses a Crystal target; the SDK device now
    covers both lost and durably saved CommissioningComplete acknowledgements,
-   an AnchorVerified restart before final Anchor NodeList confirmation,
+   a restart at `AnchorCommissioned` after interrupted verification is
+   reconciled as having no effect, and a restart at `AnchorVerified` before
+   final Anchor NodeList confirmation. B rejects duplicate reconciliation
+   and resumes verification with both SDK fabrics intact. AddNOC and
+   CommissioningComplete counts must stay unchanged. The scenario also covers
    pre-RemoveFabric and
    pre-RemoveNode no-effect, and post-RemoveFabric/RemoveNode recovery through
    live B restarts. When B loses the completion acknowledgement before
