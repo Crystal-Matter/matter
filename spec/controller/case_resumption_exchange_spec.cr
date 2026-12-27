@@ -1,10 +1,12 @@
 require "../spec_helper"
+require "../../src/matter/controller/joint_commissioning"
 require "../../src/matter/controller/pairing/case_pairing"
 require "../../src/matter/controller/im_client"
 require "../../src/matter/protocol/message_handler"
 require "../../src/matter/protocol/secure_channel"
 
 private class ResumeExchangeClient < Matter::Controller::Client
+  getter sigma1_reports = [] of Bytes
   getter sent_types = [] of UInt8
   property handler : Matter::Protocol::MessageHandler?
   property response_peer : Socket::IPAddress?
@@ -21,7 +23,11 @@ private class ResumeExchangeClient < Matter::Controller::Client
   def send_unsecured_request(peer : Socket::IPAddress, protocol_id : UInt16,
                              message_type : UInt8, payload : Bytes | Slice(UInt8),
                              requires_ack : Bool = true) : UInt16
-    forward(message_type, payload.to_slice)
+    if @sigma1_reports.empty?
+      forward(message_type, payload.to_slice)
+    else
+      @sent_types << message_type
+    end
     7_u16
   end
 
@@ -36,6 +42,14 @@ private class ResumeExchangeClient < Matter::Controller::Client
 
   def wait_for_any(exchange_id : UInt16, protocol_id : UInt16,
                    message_types : Array(UInt8), timeout : Time::Span) : ReceivedMessage?
+    if report = @sigma1_reports.shift?
+      message = Matter::Codec::MessageCodec::Message.new(
+        Matter::Codec::MessageCodec::PacketHeader.new(0_u16,
+          Matter::Codec::MessageCodec::SessionType::Unicast, 1_u32),
+        Matter::Codec::MessageCodec::PayloadHeader.new(exchange_id, protocol_id,
+          0x40_u8, false, false), report)
+      return ReceivedMessage.new(message, @response_peer || @peer)
+    end
     while sent = @capture.sent_packets.shift?
       packet = Matter::Codec::MessageCodec::Base.decode_packet(sent[0])
       message = if packet.header.session_id == 0
@@ -92,6 +106,41 @@ private class ResumeExchangeClient < Matter::Controller::Client
 end
 
 describe "controller and device CASE resumption exchange" do
+  it "bounds Busy retries and ignores invalid or excessive wait requests" do
+    require_udp_sockets!
+    fabric = Matter::Controller::JointCommissioning.bootstrap_anchor_fabric(0x1234_u64, 0x100_u64, 0xFFF1_u16).fabric
+    capture = Matter::Spec::CaptureTransport.new_for_spec
+    cache = Matter::Protocol::MrpCache.new(capture)
+    registry = Matter::Protocol::SessionRegistry.new(mrp_cache: cache)
+    channel = Matter::Protocol::SecureChannel.new(Matter::FabricTable.new(Matter::Storage::Memory.new), registry,
+      Matter::Protocol::ResponseSender.new(capture, cache), 20202021_u32,
+      1000_u32, Bytes.new(32, 0x01_u8))
+    peer = Socket::IPAddress.new("127.0.0.1", 5540)
+    client = ResumeExchangeClient.new(channel, capture, peer)
+    pairing = Matter::Controller::Pairing::CasePairing.new
+    busy = Bytes[8, 0, 0, 0, 0, 0, 4, 0, 1, 0]
+    Matter::Session::Pase::Definitions::StatusReport.from_bytes(
+      Bytes[8, 0, 0, 0, 0, 0, 4, 0, 0, 1]).busy_delay.should eq(256.milliseconds)
+    client.sigma1_reports << busy << busy
+    started = Time.instant
+    expect_raises(Matter::ProtocolError, /busy/) do
+      pairing.pair(client, peer, fabric, 0x200_u64)
+    end
+    (Time.instant - started).should be >= 1.millisecond
+    client.sent_types.should eq([0x30_u8, 0x30_u8])
+    [busy[0, 9], Bytes[8, 0, 1, 0, 0, 0, 4, 0, 1, 0],
+     Bytes[8, 0, 0, 0, 1, 0, 4, 0, 1, 0], Bytes[8, 0, 0, 0, 0, 0, 4, 0, 0, 1]].each do |report|
+      client.sent_types.clear
+      client.sigma1_reports << report
+      expect_raises(Matter::ProtocolError) do
+        pairing.pair(client, peer, fabric, 0x200_u64, timeout: 100.milliseconds)
+      end
+      client.sent_types.should eq([0x30_u8])
+    end
+  ensure
+    client.try(&.close)
+  end
+
   it "reports a peer rejection during Sigma1 instead of timing out" do
     require_udp_sockets!
     crypto = Matter::Crypto::StandardCrypto.new
@@ -172,9 +221,10 @@ describe "controller and device CASE resumption exchange" do
     client.response_peer = Socket::IPAddress.new("::ffff:127.0.0.1", 5540)
 
     pairing = Matter::Controller::Pairing::CasePairing.new(crypto, controller_store)
+    client.sigma1_reports << Bytes[8, 0, 0, 0, 0, 0, 4, 0, 1, 0]
     first_session = pairing.pair(client, peer, controller_fabric, device_node)
     # Legacy records have no persisted CASE role, so both peers take full CASE.
-    client.sent_types.should eq([0x30_u8, 0x32_u8])
+    client.sent_types.should eq([0x30_u8, 0x30_u8, 0x32_u8])
     first_session.case_session?.should be_true
     controller_store.find_by_id(legacy_id).should be_nil
     channel.resumption_store.find_by_id(legacy_id).should be_nil

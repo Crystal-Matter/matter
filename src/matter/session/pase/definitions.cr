@@ -191,6 +191,8 @@ module Matter
           SECURE_CHANNEL_PROTOCOL_ID = 0_u16
           GENERAL_STATUS_SUCCESS     = 0_u16
           GENERAL_STATUS_FAILURE     = 1_u16
+          GENERAL_STATUS_BUSY        = 8_u16
+          PROTOCOL_STATUS_BUSY       = 4_u16
           PROTOCOL_STATUS_SUCCESS    = 0_u16
           CASE_NO_SHARED_ROOT        = 1_u16
           NO_VENDOR_ID               = 0_u16
@@ -217,6 +219,15 @@ module Matter
             @protocol_status : UInt16 = PROTOCOL_STATUS_SUCCESS,
             @protocol_data : Bytes? = nil,
           )
+          end
+
+          # Secure Channel Busy carries a little-endian minimum wait in milliseconds.
+          def busy_delay : Time::Span?
+            return unless @vendor_id == NO_VENDOR_ID && @protocol_id == SECURE_CHANNEL_PROTOCOL_ID &&
+                          @general_status == GENERAL_STATUS_BUSY && @protocol_status == PROTOCOL_STATUS_BUSY
+            data = @protocol_data
+            return unless data && data.size == sizeof(UInt16)
+            IO::Memory.new(data).read_bytes(UInt16, IO::ByteFormat::LittleEndian).milliseconds
           end
 
           # Decode from raw binary bytes (NOT TLV!)

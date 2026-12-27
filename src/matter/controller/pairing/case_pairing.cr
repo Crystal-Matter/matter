@@ -125,7 +125,7 @@ module Matter
           candidates = [preferred] + keys.reverse.reject { |key| key == preferred }
           last_error : NoSharedRoot? = nil
           candidates.each do |epoch_key|
-            return pair_with_ipk(client, peer, fabric, peer_node_id, timeout, epoch_key)
+            return pair_with_busy_retry(client, peer, fabric, peer_node_id, timeout, epoch_key)
           rescue ex : NoSharedRoot
             last_error = ex
           end
@@ -133,6 +133,32 @@ module Matter
         end
 
         private class NoSharedRoot < Matter::ProtocolError
+        end
+
+        private class ResponderBusy < Matter::ProtocolError
+          getter delay : Time::Span
+
+          def initialize(message : String? = nil, cause : Exception? = nil, @delay : Time::Span = Time::Span.zero)
+            super(message, cause)
+          end
+        end
+
+        # Retry only the initial exchange, once, with fresh Sigma1 material.
+        # The unauthenticated wait hint must fit inside the caller's timeout.
+        private def pair_with_busy_retry(client : Client, peer : Socket::IPAddress,
+                                         fabric : FabricInfo, peer_node_id : UInt64,
+                                         timeout : Time::Span, epoch_key : Bytes) : Session::SecureContext
+          deadline = Time.instant + timeout
+          begin
+            pair_with_ipk(client, peer, fabric, peer_node_id, timeout, epoch_key)
+          rescue ex : ResponderBusy
+            raise ex if Time.instant + ex.delay >= deadline
+            Log.debug { "CASE responder busy, retrying after #{ex.delay}" }
+            sleep ex.delay
+            remaining = deadline - Time.instant
+            raise ex unless remaining > Time::Span.zero
+            pair_with_ipk(client, peer, fabric, peer_node_id, remaining, epoch_key)
+          end
         end
 
         private def pair_with_ipk(client : Client, peer : Socket::IPAddress,
@@ -196,6 +222,9 @@ module Matter
           end
           if sigma2.message.payload_header.message_type == MSG_STATUS_REPORT
             report = Session::Pase::Definitions::StatusReport.from_bytes(sigma2.message.payload.to_slice)
+            if delay = report.busy_delay
+              raise ResponderBusy.new("CASE: responder busy before Sigma2", delay: delay)
+            end
             if report.general_status == Session::Pase::Definitions::StatusReport::GENERAL_STATUS_FAILURE && report.protocol_status == Session::Pase::Definitions::StatusReport::CASE_NO_SHARED_ROOT
               raise NoSharedRoot.new("CASE: status report before Sigma2 (general_status=1 protocol_status=1)")
             end
