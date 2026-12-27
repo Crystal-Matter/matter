@@ -118,6 +118,20 @@ private class MigrationCompletionNetworkPort < Migration::NetworkPort
 end
 
 describe Migration do
+  it "requires a unique matching Anchor registration during migration recovery" do
+    status = MigrationDatastore::DatastoreStatusEntryStruct.new(MigrationDatastore::DatastoreStateEnum::Committed, 0_u32, 0_u8)
+    target = MigrationDatastore::DatastoreNodeInformationEntryStruct.new(0xA201_u64, "Device", status)
+    other = MigrationDatastore::DatastoreNodeInformationEntryStruct.new(0xA202_u64, "Device", status)
+    Migration::NetworkPort.anchor_registration([other], target.node_id, "Device").should be_nil
+    Migration::NetworkPort.anchor_registration([other, target], target.node_id, "Device").should eq(target)
+    expect_raises(Matter::AuthenticationError, /identity changed/) do
+      Migration::NetworkPort.anchor_registration([target], target.node_id, "Original")
+    end
+    expect_raises(Matter::AuthenticationError, /duplicate/) do
+      Migration::NetworkPort.anchor_registration([target, other, target], target.node_id, "Device")
+    end
+  end
+
   it "requires unambiguous fabric indexes and root-scoped identities for migration and rollback" do
     root = Matter::Crypto::Key.generate_key_pair.public_key
     other_root = Matter::Crypto::Key.generate_key_pair.public_key

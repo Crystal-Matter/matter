@@ -324,14 +324,7 @@ module Matter
         end
 
         def add_anchor_node! : Nil
-          session = case_session(@anchor_fabric, @anchor_datastore_node_id, @anchor_datastore_peer)
-          im = ImClient.new(@client, @timeout)
-          entry = datastore_nodes(im, session, @anchor_datastore_peer,
-            @anchor_datastore_endpoint).find(&.node_id.==(@anchor_node_id)) ||
-                  stage_legacy_anchor_registration!
-          unless entry.friendly_name == @friendly_name
-            raise Matter::AuthenticationError.new("Anchor Datastore migrated node identity changed")
-          end
+          entry = anchor_node_entry || stage_legacy_anchor_registration!
           refresh_anchor_registration! unless entry.commissioning_status_entry.state.committed?
           # Refresh already waits for Committed using its own CASE session.
           # Reusing this earlier session after refresh can target a superseded
@@ -418,7 +411,7 @@ module Matter
           deadline = Time.instant + @timeout
           loop do
             nodes = datastore_nodes(im, session, @anchor_datastore_peer, @anchor_datastore_endpoint)
-            entry = nodes.find(&.node_id.==(@anchor_node_id))
+            entry = NetworkPort.anchor_registration(nodes, @anchor_node_id, @friendly_name)
             if entry && entry.commissioning_status_entry.state.committed?
               return
             end
@@ -550,9 +543,7 @@ module Matter
           when Stage::AnchorVerified
             verify_anchor!
           when Stage::AnchorNodeAdded
-            session = case_session(@anchor_fabric, @anchor_datastore_node_id, @anchor_datastore_peer)
-            entry = datastore_nodes(ImClient.new(@client, @timeout), session,
-              @anchor_datastore_peer, @anchor_datastore_endpoint).find(&.node_id.==(@anchor_node_id))
+            entry = anchor_node_entry
             unless entry && entry.commissioning_status_entry.state.committed?
               raise Matter::CommissioningError.new("Anchor Datastore has not committed the migrated node")
             end
@@ -602,10 +593,8 @@ module Matter
             if anchor_fabric_present_over_old_case?
               raise Matter::CommissioningError.new("Anchor fabric is present on the device")
             end
-            if anchor_entry = anchor_node_entry
-              unless anchor_entry.friendly_name == @friendly_name && owned_pending_registration?
-                raise Matter::CommissioningError.new("Anchor Datastore contains an unrelated migrated node")
-              end
+            if anchor_node_entry && !owned_pending_registration?
+              raise Matter::CommissioningError.new("Anchor Datastore contains an unrelated migrated node")
             end
           when Stage::VerifyingAnchor
             verify_postcondition!(Stage::AnchorCommissioned)
@@ -614,8 +603,7 @@ module Matter
             require_old_fabric_present!
             anchor_entry = anchor_node_entry ||
                            raise Matter::CommissioningError.new("Staged Anchor Datastore node is missing")
-            unless anchor_entry.friendly_name == @friendly_name &&
-                   anchor_entry.commissioning_status_entry.state.pending?
+            unless anchor_entry.commissioning_status_entry.state.pending?
               raise Matter::CommissioningError.new("Anchor Datastore registration already changed")
             end
           when Stage::RemovingOldFabric
@@ -672,10 +660,8 @@ module Matter
           unless entry && entry.commissioning_status_entry.state.committed?
             raise Matter::CommissioningError.new("Fabric B Datastore no longer owns the committed device node")
           end
-          if anchor_entry = anchor_node_entry
-            unless anchor_entry.friendly_name == @friendly_name && owned_pending_registration?
-              raise Matter::CommissioningError.new("Anchor Datastore contains an unrelated device registration")
-            end
+          if anchor_node_entry && !owned_pending_registration?
+            raise Matter::CommissioningError.new("Anchor Datastore contains an unrelated device registration")
           end
         end
 
@@ -737,10 +723,26 @@ module Matter
             item.peer_port == @device_peer.port
         end
 
+        # Apply the same registration checks before refresh, confirmation and
+        # rollback. A missing entry is distinct from a conflicting registration.
+        def self.anchor_registration(nodes : Array(Cluster::JointFabricDatastore::DatastoreNodeInformationEntryStruct),
+                                     node_id : UInt64, friendly_name : String) : Cluster::JointFabricDatastore::DatastoreNodeInformationEntryStruct?
+          matches = nodes.select(&.node_id.==(node_id))
+          if matches.size > 1
+            raise Matter::AuthenticationError.new("Anchor Datastore contains duplicate migrated node IDs")
+          end
+          entry = matches.first?
+          if entry && entry.friendly_name != friendly_name
+            raise Matter::AuthenticationError.new("Anchor Datastore migrated node identity changed")
+          end
+          entry
+        end
+
         private def anchor_node_entry : Cluster::JointFabricDatastore::DatastoreNodeInformationEntryStruct?
           session = case_session(@anchor_fabric, @anchor_datastore_node_id, @anchor_datastore_peer)
-          datastore_nodes(ImClient.new(@client, @timeout), session,
-            @anchor_datastore_peer, @anchor_datastore_endpoint).find(&.node_id.==(@anchor_node_id))
+          nodes = datastore_nodes(ImClient.new(@client, @timeout), session,
+            @anchor_datastore_peer, @anchor_datastore_endpoint)
+          NetworkPort.anchor_registration(nodes, @anchor_node_id, @friendly_name)
         end
 
         private def old_node_entry : Cluster::JointFabricDatastore::DatastoreNodeInformationEntryStruct?
