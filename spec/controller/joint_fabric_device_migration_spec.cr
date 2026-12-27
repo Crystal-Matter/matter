@@ -644,6 +644,30 @@ describe Migration do
     end
   end
 
+  it "rechecks the saved handoff before resuming either Fabric B removal" do
+    [Migration::Stage::AnchorNodeAdded, Migration::Stage::OldFabricRemoved].each do |stage|
+      port = MigrationPort.new
+      journal = Migration::Journal.new(0xB001_u64, 0xA001_u64,
+        0xB002_u64, 0xA002_u64, Bytes[1], Bytes[2], stage)
+      saved = [] of Migration::Stage
+      runner = Migration::Workflow.new(journal, port, -> { true },
+        ->(item : Migration::Journal) { saved << item.stage; nil })
+
+      port.postcondition = false
+      expect_raises(Matter::CommissioningError, /postcondition not proven/) { runner.run }
+      port.calls.should eq(["reconcile-#{stage}"])
+      saved.should be_empty
+      runner.journal.stage.should eq(stage)
+
+      port.postcondition = true
+      runner.run
+      runner.journal.stage.should eq(Migration::Stage::Complete)
+      port.calls.count("reconcile-#{stage}").should eq(2)
+      port.calls.count("remove-fabric").should eq(stage.anchor_node_added? ? 1 : 0)
+      port.calls.count("remove-old").should eq(1)
+    end
+  end
+
   it "can resume only after explicit authenticated reconciliation of a removed B fabric" do
     port = MigrationPort.new
     journal = Migration::Journal.new(0xB001_u64, 0xA001_u64,
@@ -653,7 +677,7 @@ describe Migration do
     expect_raises(Matter::ConfigurationError) { runner.reconcile!(Migration::Stage::AnchorVerified) }
     runner.reconcile!(Migration::Stage::OldFabricRemoved)
     runner.run
-    port.calls.should eq(["reconcile-OldFabricRemoved", "remove-old", "finalize-migration"])
+    port.calls.should eq(["reconcile-OldFabricRemoved", "reconcile-OldFabricRemoved", "remove-old", "finalize-migration"])
     runner.journal.stage.should eq(Migration::Stage::Complete)
   end
 
