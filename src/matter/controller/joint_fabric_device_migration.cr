@@ -424,6 +424,7 @@ module Matter
         end
 
         def remove_old_fabric! : Nil
+          require_old_registration!
           session = case_session(@anchor_fabric, @anchor_node_id, @device_peer)
           index = old_removal_index(session) ||
                   raise Matter::AuthenticationError.new("Selected Fabric B is absent")
@@ -440,6 +441,7 @@ module Matter
 
         def remove_old_node! : Nil
           session = case_session(@old_fabric, @old_datastore_node_id, @old_datastore_peer)
+          require_old_registration!(session)
           response = ImClient.new(@client, @timeout).invoke(session, @old_datastore_peer,
             @old_datastore_endpoint, Cluster::JointFabricDatastore::CLUSTER_ID,
             Cluster::JointFabricDatastore::CMD_REMOVE_NODE,
@@ -609,11 +611,10 @@ module Matter
           when Stage::RemovingOldFabric
             verify_postcondition!(Stage::AnchorNodeAdded)
             require_old_fabric_present!
+            require_old_registration!
           when Stage::RemovingOldNode
             verify_postcondition!(Stage::OldFabricRemoved)
-            unless old_node_entry
-              raise Matter::CommissioningError.new("Fabric B Datastore no longer contains the migrated node")
-            end
+            require_old_registration!
           else
             raise Matter::ConfigurationError.new("Stage has no observable no-effect migration condition")
           end
@@ -656,10 +657,7 @@ module Matter
 
         private def verify_handoff_baseline! : Nil
           require_old_fabric_present!
-          entry = old_node_entry
-          unless entry && entry.commissioning_status_entry.state.committed?
-            raise Matter::CommissioningError.new("Fabric B Datastore no longer owns the committed device node")
-          end
+          require_old_registration!
           if anchor_node_entry && !owned_pending_registration?
             raise Matter::CommissioningError.new("Anchor Datastore contains an unrelated device registration")
           end
@@ -745,10 +743,22 @@ module Matter
           NetworkPort.anchor_registration(nodes, @anchor_node_id, @friendly_name)
         end
 
-        private def old_node_entry : Cluster::JointFabricDatastore::DatastoreNodeInformationEntryStruct?
-          session = case_session(@old_fabric, @old_datastore_node_id, @old_datastore_peer)
-          datastore_nodes(ImClient.new(@client, @timeout), session,
-            @old_datastore_peer, @old_datastore_endpoint).find(&.node_id.==(@old_node_id))
+        def self.require_source_registration!(nodes : Array(Cluster::JointFabricDatastore::DatastoreNodeInformationEntryStruct),
+                                              node_id : UInt64) : Nil
+          matches = nodes.select(&.node_id.==(node_id))
+          if matches.empty?
+            raise Matter::CommissioningError.new("Fabric B Datastore no longer contains the migrated node")
+          end
+          unless matches.size == 1 && matches.first.commissioning_status_entry.state.committed?
+            raise Matter::CommissioningError.new("Fabric B Datastore must contain exactly one committed registration for the migrated node")
+          end
+        end
+
+        private def require_old_registration!(session : Session::SecureContext? = nil) : Nil
+          session ||= case_session(@old_fabric, @old_datastore_node_id, @old_datastore_peer)
+          nodes = datastore_nodes(ImClient.new(@client, @timeout), session,
+            @old_datastore_peer, @old_datastore_endpoint)
+          NetworkPort.require_source_registration!(nodes, @old_node_id)
         end
 
         private def case_session(fabric : FabricInfo, node_id : UInt64,
