@@ -90,11 +90,18 @@ module Matter
               elsif journal.stage_version != current.stage_version + 1_u64
                 raise Matter::StorageError.new("Migration journal stage changed since load")
               end
-              updated.commissioning_acknowledged = current.commissioning_acknowledged? || journal.commissioning_acknowledged?
-              if current_deadline = current.fail_safe_deadline_unix
-                if !journal.fail_safe_deadline_unix || current_deadline >= journal.fail_safe_deadline_unix.as(Int64)
-                  updated.fail_safe_deadline_unix = current_deadline
-                  updated.fail_safe_max_seconds = current.fail_safe_max_seconds
+              if rotation
+                if current.commissioning_acknowledged? || journal.commissioning_acknowledged? ||
+                   journal.fail_safe_deadline_unix || journal.fail_safe_max_seconds
+                  raise Matter::StorageError.new("Cannot rotate migration with commissioning evidence")
+                end
+              else
+                updated.commissioning_acknowledged = current.commissioning_acknowledged? || journal.commissioning_acknowledged?
+                if current_deadline = current.fail_safe_deadline_unix
+                  if !journal.fail_safe_deadline_unix || current_deadline >= journal.fail_safe_deadline_unix.as(Int64)
+                    updated.fail_safe_deadline_unix = current_deadline
+                    updated.fail_safe_max_seconds = current.fail_safe_max_seconds
+                  end
                 end
               end
             end
@@ -1178,6 +1185,9 @@ module Matter
           updated.stage_version += 1_u64
           updated.legacy_registration_order = false if previous_stage.ready? && stage.commissioning_anchor?
           if previous_stage.commissioning_anchor? && stage.ready?
+            # Only the new ArmFailSafe can establish a recovery bound for this attempt.
+            updated.fail_safe_deadline_unix = nil
+            updated.fail_safe_max_seconds = nil
             updated.previous_attempt_id = updated.attempt_id
             updated.attempt_id = Random::Secure.random_bytes(16).hexstring
             updated.legacy_registration_order = false

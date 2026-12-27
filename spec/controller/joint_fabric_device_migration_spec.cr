@@ -275,6 +275,8 @@ describe Migration do
     store = Migration::JournalStore.new(backend)
     journal = Migration::Journal.new(0xB001_u64, 0xA001_u64,
       0xB002_u64, 0xA002_u64, Bytes[1], Bytes[2], Migration::Stage::CommissioningAnchor)
+    journal.fail_safe_deadline_unix = 2000_i64
+    journal.fail_safe_max_seconds = 30_u16
     store.save(journal)
     stale = store.load(0xB001_u64, Bytes[1], 0xB002_u64,
       0xA001_u64, Bytes[2], 0xA002_u64).as(Migration::Journal)
@@ -284,8 +286,41 @@ describe Migration do
       -> { true }, ->(entry : Migration::Journal) { store.save(entry) })
     workflow.reconcile_no_effect!
     workflow.journal.attempt_id.should_not eq(journal.attempt_id)
+    workflow.journal.fail_safe_deadline_unix.should be_nil
+    workflow.journal.fail_safe_max_seconds.should be_nil
     stale.stage = Migration::Stage::Ready
     expect_raises(Matter::StorageError, /attempt changed/) { store.save(stale) }
+
+    fresh = store.load(0xB001_u64, Bytes[1], 0xB002_u64,
+      0xA001_u64, Bytes[2], 0xA002_u64).as(Migration::Journal)
+    fresh.fail_safe_deadline_unix.should be_nil
+    fresh.fail_safe_max_seconds.should be_nil
+    fresh.stage = Migration::Stage::CommissioningAnchor
+    fresh.stage_version += 1_u64
+    fresh.fail_safe_deadline_unix = 1000_i64
+    fresh.fail_safe_max_seconds = 60_u16
+    store.save(fresh)
+    restarted = store.load(0xB001_u64, Bytes[1], 0xB002_u64,
+      0xA001_u64, Bytes[2], 0xA002_u64).as(Migration::Journal)
+    restarted.fail_safe_deadline_unix.should eq(1000_i64)
+    restarted.fail_safe_max_seconds.should eq(60_u16)
+  end
+
+  it "preserves a late commissioning acknowledgement when a stale workflow tries to rotate" do
+    store = Migration::JournalStore.new(Matter::Storage::Memory.new)
+    journal = Migration::Journal.new(0xB001_u64, 0xA001_u64,
+      0xB002_u64, 0xA002_u64, Bytes[1], Bytes[2], Migration::Stage::CommissioningAnchor)
+    store.save(journal)
+    workflow = Migration::Workflow.new(journal, MigrationPort.new,
+      -> { true }, ->(entry : Migration::Journal) { store.save(entry) })
+    journal.commissioning_acknowledged = true
+    store.save(journal)
+    expect_raises(Matter::StorageError, /Cannot rotate/) { workflow.reconcile_no_effect! }
+    workflow.journal.stage.should eq(Migration::Stage::CommissioningAnchor)
+    current = store.load(0xB001_u64, Bytes[1], 0xB002_u64,
+      0xA001_u64, Bytes[2], 0xA002_u64).as(Migration::Journal)
+    current.attempt_id.should eq(journal.attempt_id)
+    current.commissioning_acknowledged?.should be_true
   end
 
   it "rejects a stale same-attempt stage write without losing an acknowledgement" do
