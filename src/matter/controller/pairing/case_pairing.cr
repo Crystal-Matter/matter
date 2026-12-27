@@ -138,8 +138,8 @@ module Matter
         private class ResponderBusy < Matter::ProtocolError
           getter delay : Time::Span
 
-          def initialize(@delay : Time::Span)
-            super("CASE: responder busy before Sigma2")
+          def initialize(message : String? = nil, cause : Exception? = nil, @delay : Time::Span = Time::Span.zero)
+            super(message, cause)
           end
         end
 
@@ -150,7 +150,7 @@ module Matter
                                          timeout : Time::Span, epoch_key : Bytes) : Session::SecureContext
           deadline = Time.instant + timeout
           begin
-            return pair_with_ipk(client, peer, fabric, peer_node_id, timeout, epoch_key)
+            pair_with_ipk(client, peer, fabric, peer_node_id, timeout, epoch_key)
           rescue ex : ResponderBusy
             raise ex if Time.instant + ex.delay >= deadline
             Log.debug { "CASE responder busy, retrying after #{ex.delay}" }
@@ -223,7 +223,7 @@ module Matter
           if sigma2.message.payload_header.message_type == MSG_STATUS_REPORT
             report = Session::Pase::Definitions::StatusReport.from_bytes(sigma2.message.payload.to_slice)
             if delay = report.busy_delay
-              raise ResponderBusy.new(delay)
+              raise ResponderBusy.new("CASE: responder busy before Sigma2", delay: delay)
             end
             if report.general_status == Session::Pase::Definitions::StatusReport::GENERAL_STATUS_FAILURE && report.protocol_status == Session::Pase::Definitions::StatusReport::CASE_NO_SHARED_ROOT
               raise NoSharedRoot.new("CASE: status report before Sigma2 (general_status=1 protocol_status=1)")
