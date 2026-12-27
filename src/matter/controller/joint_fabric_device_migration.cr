@@ -72,10 +72,11 @@ module Matter
         def save(journal : Journal) : Nil
           @backend.open unless @backend.open?
           @backend.transaction do
-            current_document = @backend.read(COLLECTION, document_id(journal))
+            id = document_id(journal)
+            current_document = @backend.read(COLLECTION, id)
             updated = journal
             if current_document
-              current = Journal.from_document(current_document)
+              current = decode_journal(current_document, id)
               rotation = current.attempt_id != journal.attempt_id &&
                          current.stage.commissioning_anchor? && journal.stage.ready? &&
                          journal.previous_attempt_id == current.attempt_id
@@ -97,7 +98,7 @@ module Matter
                 end
               end
             end
-            unless @backend.compare_and_swap(COLLECTION, document_id(journal), current_document, updated.to_document)
+            unless @backend.compare_and_swap(COLLECTION, id, current_document, updated.to_document)
               raise Matter::StorageError.new("Migration journal changed since load")
             end
           end
@@ -113,7 +114,7 @@ module Matter
           @backend.transaction do
             document = @backend.read(COLLECTION, id)
             next unless document
-            journal = Journal.from_document(document)
+            journal = decode_journal(document, id)
             if journal.attempt_id.empty? || !document.has_key?("stage_version")
               journal.attempt_id = Random::Secure.random_bytes(16).hexstring if journal.attempt_id.empty?
               journal.legacy_registration_order = true unless document.has_key?("stage_version")
@@ -124,6 +125,14 @@ module Matter
             result = journal
           end
           result
+        end
+
+        private def decode_journal(document : Storage::Document, id : String) : Journal
+          journal = Journal.from_document(document)
+          unless document_id(journal) == id
+            raise Matter::StorageError.new("Migration journal identities differ from the storage key")
+          end
+          journal
         end
 
         private def document_id(journal : Journal) : String
