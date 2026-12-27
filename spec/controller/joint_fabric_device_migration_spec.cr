@@ -308,6 +308,31 @@ describe Migration do
     expect_raises(Matter::StorageError, /stage changed/) { store.save(stale) }
   end
 
+  it "rejects misplaced migration records before legacy claims and same-attempt updates" do
+    backend = Matter::Storage::Memory.new
+    backend.open
+    store = Migration::JournalStore.new(backend)
+    collection = Migration::JournalStore::COLLECTION
+    key = "b001-01-b002-a001-02-a002"
+    misplaced = Migration::Journal.new(0xB001_u64, 0xA001_u64,
+      0xB002_u64, 0xA002_u64, Bytes[3], Bytes[2]).to_document
+    misplaced.delete("attempt_id")
+    misplaced.delete("stage_version")
+    backend.write(collection, key, misplaced)
+    expect_raises(Matter::StorageError, /storage key/) do
+      store.load(0xB001_u64, Bytes[1], 0xB002_u64, 0xA001_u64, Bytes[2], 0xA002_u64)
+    end
+    backend.read(collection, key).should eq(misplaced)
+
+    journal = Migration::Journal.new(0xB001_u64, 0xA001_u64,
+      0xB002_u64, 0xA002_u64, Bytes[1], Bytes[2])
+    other = Migration::Journal.new(0xB001_u64, 0xA001_u64,
+      0xB002_u64, 0xA003_u64, Bytes[1], Bytes[2], attempt_id: journal.attempt_id).to_document
+    backend.write(collection, key, other)
+    expect_raises(Matter::StorageError, /storage key/) { store.save(journal) }
+    backend.read(collection, key).should eq(other)
+  end
+
   it "atomically claims a persisted pre-attempt-ID journal once" do
     backend = Matter::Storage::Memory.new
     store = Migration::JournalStore.new(backend)
