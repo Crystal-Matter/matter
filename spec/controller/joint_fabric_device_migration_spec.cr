@@ -118,6 +118,23 @@ private class MigrationCompletionNetworkPort < Migration::NetworkPort
 end
 
 describe Migration do
+  it "requires exactly one committed source registration before Fabric B removal" do
+    committed = MigrationDatastore::DatastoreStatusEntryStruct.new(MigrationDatastore::DatastoreStateEnum::Committed, 0_u32, 0_u8)
+    pending = MigrationDatastore::DatastoreStatusEntryStruct.new(MigrationDatastore::DatastoreStateEnum::Pending, 0_u32, 0_u8)
+    target = MigrationDatastore::DatastoreNodeInformationEntryStruct.new(0xB201_u64, "Source", committed)
+    other = MigrationDatastore::DatastoreNodeInformationEntryStruct.new(0xB202_u64, "Source", committed)
+    staged = MigrationDatastore::DatastoreNodeInformationEntryStruct.new(target.node_id, "Source", pending)
+    Migration::NetworkPort.require_source_registration!([other, target], target.node_id)
+    expect_raises(Matter::CommissioningError, /no longer contains/) do
+      Migration::NetworkPort.require_source_registration!([other], target.node_id)
+    end
+    [[staged], [target, staged], [target, target]].each do |entries|
+      expect_raises(Matter::CommissioningError, /one committed/) do
+        Migration::NetworkPort.require_source_registration!(entries, target.node_id)
+      end
+    end
+  end
+
   it "requires a unique matching Anchor registration during migration recovery" do
     status = MigrationDatastore::DatastoreStatusEntryStruct.new(MigrationDatastore::DatastoreStateEnum::Committed, 0_u32, 0_u8)
     target = MigrationDatastore::DatastoreNodeInformationEntryStruct.new(0xA201_u64, "Device", status)

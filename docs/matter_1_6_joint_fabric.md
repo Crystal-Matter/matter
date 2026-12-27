@@ -479,6 +479,9 @@ blocked removal for operator reconciliation.
   failure removes the pending entry; an ambiguous result retains it until
   authenticated recovery proves whether A committed. Only after the A
   NodeList commits does migration remove B from the device and B's NodeList.
+  Before each removal and when checking whether an interrupted removal had
+  no effect, B reads its Datastore over CASE and requires exactly one entry
+  for the source Node ID. That entry must still be committed.
   Each local Datastore registration carries a durable attempt ID. Before
   cleanup sends RemoveNode, it changes that registration to Removing in the
   shared controller store. Other library writers cannot stage the same Node ID
