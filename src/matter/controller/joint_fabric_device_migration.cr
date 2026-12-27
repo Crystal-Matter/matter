@@ -1022,6 +1022,12 @@ module Matter
 
         def run : Nil
           return if @journal.stage.complete? || @journal.stage.rolled_back?
+          # A saved handoff can go stale while the controller is offline.
+          # Recheck it before journaling a removal attempt so a failed read
+          # leaves the stable stage retryable without reconciliation.
+          if @journal.stage.in?(Stage::AnchorNodeAdded, Stage::OldFabricRemoved)
+            @port.verify_postcondition!(@journal.stage)
+          end
           if @journal.stage.commissioning_anchor?
             # Recovery after a lost CommissioningComplete response only reads
             # authenticated state. The port enforces the durable acknowledgement
