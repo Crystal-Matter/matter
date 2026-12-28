@@ -81,7 +81,7 @@ def run(args):
     dcl = subprocess.Popen(["sudo", "-n", sys.executable,
                             str(Path(__file__).with_name("jfa_vvs_dcl_mirror.py")),
                             "--state", str(dcl_state), "--cert", str(dcl_cert),
-                            "--key", str(dcl_key)],
+                            "--key", str(dcl_key), "--bind", "127.0.0.1"],
                            stdout=dcl_log, stderr=subprocess.STDOUT,
                            start_new_session=True)
     a = None

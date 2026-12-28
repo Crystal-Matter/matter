@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test-only HTTPS DCL VID signer records for the three-JFA Compose scenario."""
+"""Test-only HTTPS DCL VID signer records for SDK and Compose JFA scenarios."""
 
 import argparse
 import base64
@@ -79,12 +79,14 @@ def main():
     parser.add_argument("--state", type=Path, required=True)
     parser.add_argument("--cert", type=Path, required=True)
     parser.add_argument("--key", type=Path, required=True)
+    # Compose peers need a reachable listener. The SDK harness runs on one host.
+    parser.add_argument("--bind", choices=("0.0.0.0", "127.0.0.1"), default="0.0.0.0")
     args = parser.parse_args()
-    server = ThreadingHTTPServer(("0.0.0.0", 443), handler_for(args.state))
+    server = ThreadingHTTPServer((args.bind, 443), handler_for(args.state))
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(args.cert, args.key)
     server.socket = context.wrap_socket(server.socket, server_side=True)
-    print("JFA test DCL mirror listening", flush=True)
+    print(f"JFA test DCL mirror listening on {args.bind}:443", flush=True)
     server.serve_forever()
 
 
