@@ -1002,6 +1002,19 @@ describe Matter::Controller::JointCommissioning do
     expect_raises(Matter::CommissioningError, /still present/) do
       workflow.recover_abandoned_pending(original, 17_u64, peer, JointRecoveryPort.new([original_entry, anchor_entry]))
     end
+    invalid_index = descriptor.new(original.root_public_key, 0xFFF2_u16,
+      original.fabric_id, 17_u64, "original", 0_u8)
+    duplicate_index = descriptor.new(anchor.root_public_key, 0xFFF1_u16,
+      0xABCD_u64, 19_u64, "other", original_entry.fabric_index)
+    duplicate_identity = descriptor.new(original.root_public_key, 0xFFF2_u16,
+      original.fabric_id, 18_u64, "other", 2_u8)
+    [[invalid_index], [original_entry, duplicate_index], [original_entry, duplicate_identity]].each do |entries|
+      expect_raises(Matter::AuthenticationError, /duplicate fabric/) do
+        workflow.recover_abandoned_pending(original, 17_u64, peer, JointRecoveryPort.new(entries))
+      end
+      reopened.backend.read("joint_commissioning", "pending-#{key}").should eq(original_pending.to_document)
+      workflow.hooks.pending_matches?(original_pending).should be_true
+    end
     replacement = make_pending.call(Time.utc.to_unix - 1)
     replacement.icac = Bytes[8, 9, 10]
     replacing_port = JointRecoveryPort.new([original_entry], -> {
