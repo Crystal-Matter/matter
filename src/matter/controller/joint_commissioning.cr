@@ -736,7 +736,16 @@ module Matter
 
         private def load_pending : PendingRegistration?
           document = opened_backend.read(COLLECTION, pending_document_id)
-          document.try { |value| PendingRegistration.from_document(value) }
+          return unless document
+          pending = PendingRegistration.from_document(document)
+          unless pending.fabric_id == @fabric_id && pending.root_public_key == @root_public_key &&
+                 pending.controller_node_id == @controller_node_id
+            raise Matter::StorageError.new("Pending Joint Commissioning registration does not match the selected Anchor identity")
+          end
+          unless DataType::NodeId.valid_joint_fabric?(pending.node_id) && pending.node_id != @controller_node_id
+            raise Matter::StorageError.new("Pending Joint Commissioning registration has an invalid joining Node ID")
+          end
+          pending
         end
 
         private def save_pending(pending : PendingRegistration?) : Nil

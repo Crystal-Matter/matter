@@ -671,6 +671,42 @@ describe Matter::Controller::JointCommissioning do
     collided.close
   end
 
+  it "leaves misplaced or invalid pending registrations untouched before replay" do
+    fabric = Matter::Controller::JointCommissioning.bootstrap_anchor_fabric(
+      0x4568_u64, 5_u64, 0xFFF1_u16, crypto: crypto).fabric
+    store = Matter::Controller::StateStore.new(Matter::Storage::Memory.new)
+    store.update(&.install_fabric(fabric))
+    root = fabric.root_public_key
+    key = "pending-#{fabric.fabric_id.to_s(16)}-#{root.hexstring}-#{fabric.controller_node_id.to_s(16)}"
+    client = Matter::Controller::Client.new
+    [
+      {0x4569_u64, 5_u64, root, 9_u64},
+      {fabric.fabric_id, 6_u64, root, 9_u64},
+      {fabric.fabric_id, 5_u64, Bytes[1], 9_u64},
+      {fabric.fabric_id, 5_u64, root, fabric.controller_node_id},
+      {fabric.fabric_id, 5_u64, root, Matter::DataType::NodeId::JOINT_FABRIC_EXCLUSIVE_MAXIMUM},
+    ].each do |(id, controller, public_key, node)|
+      pending = Matter::Controller::JointCommissioning::PendingRegistration.new(
+        id, controller, public_key, node, 0xFFF2_u16, "Joining Administrator", Bytes[1, 2, 3],
+        "127.0.0.1", 5540, true)
+      store.backend.write("joint_commissioning", key, pending.to_document)
+      expect_raises(Matter::StorageError, /Pending Joint Commissioning/) do
+        Matter::Controller::JointCommissioning::Workflow.new(store, fabric.fabric_id, fabric.root_public_key,
+          fabric.controller_node_id, 1_u8, 1_u16, "Joining Administrator", 1_u16, 1_u16,
+          2_u64, JointTestTrust.new,
+          ->(_im : Matter::Controller::ImClient, _session : Matter::Session::SecureContext, _peer : Socket::IPAddress, _joiner : Matter::Controller::JointCommissioning::VerifiedJoiner) { true },
+          ->(_joiner : Matter::Controller::JointCommissioning::VerifiedJoiner) { true },
+          ->(_request : Matter::Cluster::JointFabricDatastore::AddAdminRequest) { nil },
+          ->(_fabric : Matter::Controller::FabricInfo, _node : UInt64, _peer : Socket::IPAddress, _endpoint : UInt16, _key : Bytes, _icac_id : UInt64) { Bytes.empty },
+          client: client)
+      end
+      store.backend.read("joint_commissioning", key).should eq(pending.to_document)
+      store.load.nodes_for(fabric.fabric_id, root, fabric.controller_node_id).should be_empty
+    end
+  ensure
+    client.try(&.close)
+  end
+
   it "recovers an acknowledged completion when controller node storage failed" do
     joint = Matter::Controller::JointCommissioning
     fabric = joint.bootstrap_anchor_fabric(0x4568_u64, 5_u64, 0xFFF1_u16, crypto: crypto).fabric
