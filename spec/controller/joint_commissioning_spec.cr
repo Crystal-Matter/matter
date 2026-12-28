@@ -804,6 +804,11 @@ describe Matter::Controller::JointCommissioning do
     icac = Matter::Crypto::MatterCertificate::Builder.intermediate(
       joiner_key.public_key, fabric.fabric_id, 2_u64,
       fabric.certificate_authority_key, 1_u64, Bytes[0x0B], crypto)
+    original = state.pending_handoffs.first
+    changed = Matter::Controller::PendingCommissioningHandoff.new(
+      fabric.fabric_id, fabric.root_public_key, fabric.controller_node_id,
+      original.node_id, "127.0.0.2", original.port, original.expires_at_unix, original.nonce)
+    replace_during_lookup = false
     result_nonce = "wrong-nonce"
     datastore = Matter::Cluster::JointFabricDatastore.new(Matter::DataType::EndpointNumber.new(1_u16))
     workflow = Matter::Controller::JointCommissioning::Workflow.new(store, fabric.fabric_id, fabric.root_public_key,
@@ -816,11 +821,22 @@ describe Matter::Controller::JointCommissioning do
       },
       ->(_fabric : Matter::Controller::FabricInfo, _node : UInt64, _peer : Socket::IPAddress, _endpoint : UInt16, _key : Bytes, _icac_id : UInt64) { Bytes.empty },
       handoff_result: ->(_nonce : String) {
+        if replace_during_lookup
+          store.update { |current| current.pending_handoffs[0] = changed }
+        end
         Matter::Controller::JointCommissioning::Workflow::HandoffResult.new(result_nonce, icac).as(Matter::Controller::JointCommissioning::Workflow::HandoffResult?)
       })
     expect_raises(Matter::AuthenticationError, /nonce mismatch/) { workflow.resume_pending }
     store.load.nodes.should be_empty
     result_nonce = "fresh-nonce"
+    replace_during_lookup = true
+    expect_raises(Matter::AuthenticationError, /handoff peer/) { workflow.resume_pending }
+    store.load.nodes.should be_empty
+    store.load.pending_handoffs.first.address.should eq(changed.address)
+    store.backend.read("joint_commissioning", "pending-#{key}").should eq(pending.to_document)
+    datastore.admin_list.should be_empty
+    replace_during_lookup = false
+    store.update { |current| current.pending_handoffs[0] = original }
     workflow.resume_pending.should be_true
     store.load.pending_handoffs.should be_empty
     store.load.nodes[9_u64].address.should eq("127.0.0.1")
@@ -930,6 +946,16 @@ describe Matter::Controller::JointCommissioning do
         joint.add_admin_once(datastore, request); nil
       },
       ->(_fabric : Matter::Controller::FabricInfo, _node : UInt64, _peer : Socket::IPAddress, _endpoint : UInt16, _key : Bytes, _icac_id : UInt64) { Bytes.empty })
+    original = state.pending_handoffs.first
+    changed = Matter::Controller::PendingCommissioningHandoff.new(
+      fabric.fabric_id, fabric.root_public_key, fabric.controller_node_id,
+      original.node_id, original.address, original.port + 1, original.expires_at_unix, original.nonce)
+    store.update { |current| current.pending_handoffs[0] = changed }
+    expect_raises(Matter::AuthenticationError, /handoff peer/) { workflow.resume_pending }
+    store.load.nodes.should be_empty
+    store.load.pending_handoffs.first.port.should eq(changed.port)
+    datastore.admin_list.should be_empty
+    store.update { |current| current.pending_handoffs[0] = original }
     workflow.resume_pending.should be_true
     store.load.pending_handoffs.should be_empty
     store.load.nodes[9_u64].address.should eq("127.0.0.1")

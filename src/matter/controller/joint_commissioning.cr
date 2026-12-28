@@ -569,19 +569,16 @@ module Matter
             fabric = state.fabric_for(pending.fabric_id, pending.root_public_key, pending.controller_node_id)
             if nonce = pending.handoff_nonce
               if !pending.completion_acknowledged?
-                handoff = state.pending_handoffs.find do |entry|
-                  entry.fabric_id == fabric.fabric_id && entry.root_public_key == fabric.root_public_key &&
-                    entry.controller_node_id == fabric.controller_node_id &&
-                    entry.node_id == pending.node_id && entry.nonce == nonce
-                end
+                handoff = matching_handoff(state, pending)
                 return false unless handoff
-                if Time.utc.to_unix > handoff.expires_at_unix
-                  raise Matter::AuthenticationError.new("Deferred Joint Commissioning result deadline expired")
-                end
                 result = @handoff_result.try(&.call(nonce))
                 return false unless result
                 unless result.nonce == nonce
                   raise Matter::AuthenticationError.new("Deferred Joint Commissioning result nonce mismatch")
+                end
+                # The result lookup can block while another workflow replaces the handoff.
+                unless matching_handoff(@store.load, pending).try(&.to_document) == handoff.to_document
+                  raise Matter::AuthenticationError.new("Deferred Joint Commissioning handoff changed during lookup")
                 end
                 address = pending.peer_address || raise Matter::CommissioningError.new("Deferred registration has no peer address")
                 port = pending.peer_port || raise Matter::CommissioningError.new("Deferred registration has no peer port")
@@ -597,6 +594,9 @@ module Matter
                 unless current.nodes_for(fabric.fabric_id, fabric.root_public_key,
                          fabric.controller_node_id).has_key?(pending.node_id)
                   if nonce = pending.handoff_nonce
+                    unless matching_handoff(current, pending)
+                      raise Matter::AuthenticationError.new("Acknowledged Joint Commissioning handoff is missing")
+                    end
                     current.recover_acknowledged_handoff(fabric.fabric_id, fabric.root_public_key,
                       fabric.controller_node_id, pending.node_id, nonce)
                   else
@@ -718,6 +718,22 @@ module Matter
             @retry_owned = false
           end
           @client.close
+        end
+
+        private def matching_handoff(state : State, pending : PendingRegistration) : PendingCommissioningHandoff?
+          handoff = state.pending_handoffs.find do |entry|
+            entry.fabric_id == pending.fabric_id && entry.root_public_key == pending.root_public_key &&
+              entry.controller_node_id == pending.controller_node_id && entry.node_id == pending.node_id
+          end
+          return unless handoff
+          unless handoff.nonce == pending.handoff_nonce && handoff.address == pending.peer_address &&
+                 handoff.port == pending.peer_port
+            raise Matter::AuthenticationError.new("Deferred Joint Commissioning handoff peer or nonce mismatch")
+          end
+          if !pending.completion_acknowledged? && Time.utc.to_unix > handoff.expires_at_unix
+            raise Matter::AuthenticationError.new("Deferred Joint Commissioning result deadline expired")
+          end
+          handoff
         end
 
         private def validate_anchor_fabric(fabric : FabricInfo, anchor_cat_version : UInt16) : Nil
