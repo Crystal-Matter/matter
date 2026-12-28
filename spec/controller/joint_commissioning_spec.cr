@@ -707,6 +707,48 @@ describe Matter::Controller::JointCommissioning do
     client.try(&.close)
   end
 
+  it "preserves a replacement registration before replay and during AddAdmin" do
+    joint = Matter::Controller::JointCommissioning
+    fabric = joint.bootstrap_anchor_fabric(0x4568_u64, 5_u64, 0xFFF1_u16, crypto: crypto).fabric
+    store = Matter::Controller::StateStore.new(Matter::Storage::Memory.new)
+    state = store.load
+    state.install_fabric(fabric)
+    store.save(state)
+    pending = Matter::Controller::JointCommissioning::PendingRegistration.new(fabric.fabric_id, fabric.controller_node_id,
+      fabric.root_public_key, 9_u64, 0xFFF2_u16, "Joining Administrator", Bytes[1, 2, 3],
+      "127.0.0.1", 5540, true)
+    key = "#{fabric.fabric_id.to_s(16)}-#{fabric.root_public_key.hexstring}-#{fabric.controller_node_id.to_s(16)}"
+    store.backend.write("joint_commissioning", "pending-#{key}", pending.to_document)
+    replacement = pending
+    replacement.icac = Bytes[4, 5, 6]
+    registrations = 0
+    workflow = Matter::Controller::JointCommissioning::Workflow.new(store, fabric.fabric_id, fabric.root_public_key,
+      fabric.controller_node_id, 1_u8, 1_u16, "Joining Administrator", 1_u16, 1_u16,
+      2_u64, JointTestTrust.new,
+      ->(_im : Matter::Controller::ImClient, _session : Matter::Session::SecureContext, _peer : Socket::IPAddress, _joiner : Matter::Controller::JointCommissioning::VerifiedJoiner) { true },
+      ->(_joiner : Matter::Controller::JointCommissioning::VerifiedJoiner) { true },
+      ->(_request : Matter::Cluster::JointFabricDatastore::AddAdminRequest) {
+        registrations += 1
+        store.backend.write("joint_commissioning", "pending-#{key}", replacement.to_document)
+        nil
+      },
+      ->(_fabric : Matter::Controller::FabricInfo, _node : UInt64, _peer : Socket::IPAddress, _endpoint : UInt16, _key : Bytes, _icac_id : UInt64) { Bytes.empty })
+
+    store.backend.write("joint_commissioning", "pending-#{key}", replacement.to_document)
+    expect_raises(Matter::CommissioningError, /pending registration changed/) { workflow.resume_pending }
+    registrations.should eq(0)
+    store.load.nodes.should be_empty
+    store.backend.read("joint_commissioning", "pending-#{key}").should eq(replacement.to_document)
+
+    store.backend.write("joint_commissioning", "pending-#{key}", pending.to_document)
+    expect_raises(Matter::CommissioningError, /pending registration changed/) { workflow.resume_pending }
+    registrations.should eq(1)
+    workflow.stored_icac(9_u64).should be_nil
+    store.backend.read("joint_commissioning", "pending-#{key}").should eq(replacement.to_document)
+  ensure
+    workflow.try(&.close)
+  end
+
   it "recovers an acknowledged completion when controller node storage failed" do
     joint = Matter::Controller::JointCommissioning
     fabric = joint.bootstrap_anchor_fabric(0x4568_u64, 5_u64, 0xFFF1_u16, crypto: crypto).fabric

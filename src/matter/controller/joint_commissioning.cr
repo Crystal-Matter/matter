@@ -565,6 +565,7 @@ module Matter
         def resume_pending : Bool
           state = @store.load
           if pending = @hooks.pending
+            require_current_pending!
             fabric = state.fabric_for(pending.fabric_id, pending.root_public_key, pending.controller_node_id)
             if nonce = pending.handoff_nonce
               if !pending.completion_acknowledged?
@@ -686,11 +687,10 @@ module Matter
           # transaction, then clear memory only after deletion commits.
           backend = opened_backend
           backend.transaction do
-            current = load_pending
-            unless @hooks.pending_matches?(pending) && current &&
-                   current.to_document == pending.to_document
+            unless @hooks.pending_matches?(pending)
               raise Matter::CommissioningError.new("Joint Commissioning pending registration changed during recovery")
             end
+            claim_pending!(backend)
             latest = @store.load
             if latest.nodes_for(fabric.fabric_id, fabric.root_public_key,
                  fabric.controller_node_id).has_key?(pending.node_id)
@@ -734,8 +734,7 @@ module Matter
           end
         end
 
-        private def load_pending : PendingRegistration?
-          document = opened_backend.read(COLLECTION, pending_document_id)
+        private def load_pending(document : Storage::Document? = opened_backend.read(COLLECTION, pending_document_id)) : PendingRegistration?
           return unless document
           pending = PendingRegistration.from_document(document)
           unless pending.fabric_id == @fabric_id && pending.root_public_key == @root_public_key &&
@@ -748,18 +747,42 @@ module Matter
           pending
         end
 
+        # Hooks publish their new snapshot only after the persistence callback
+        # succeeds. Compare against the previous snapshot, including the ICAC
+        # and acknowledgement, even when the joining Node ID is unchanged.
+        private def require_current_pending! : Storage::Document?
+          document = opened_backend.read(COLLECTION, pending_document_id)
+          unless load_pending(document).try(&.to_document) == @hooks.pending.try(&.to_document)
+            raise Matter::CommissioningError.new("Joint Commissioning pending registration changed during recovery")
+          end
+          document
+        end
+
+        # A conditional update of the existing document also locks its SQL row
+        # until the enclosing transaction commits the ICAC write or deletion.
+        private def claim_pending!(backend : Storage::Backend, replacement : Storage::Document? = nil) : Nil
+          current = require_current_pending!
+          value = replacement || current
+          unless value && backend.compare_and_swap(COLLECTION, pending_document_id, current, value)
+            raise Matter::CommissioningError.new("Joint Commissioning pending registration changed during update")
+          end
+        end
+
         private def save_pending(pending : PendingRegistration?) : Nil
           backend = opened_backend
-          if value = pending
-            backend.write(COLLECTION, pending_document_id, value.to_document)
-          else
-            backend.delete(COLLECTION, pending_document_id)
+          backend.transaction do
+            claim_pending!(backend, pending.try(&.to_document))
+            backend.delete(COLLECTION, pending_document_id) unless pending
           end
         end
 
         private def save_icac(node_id : UInt64, icac : Bytes) : Nil
-          opened_backend.write(COLLECTION, icac_document_id(node_id),
-            Storage::Document{"certificate" => icac})
+          backend = opened_backend
+          backend.transaction do
+            claim_pending!(backend)
+            backend.write(COLLECTION, icac_document_id(node_id),
+              Storage::Document{"certificate" => icac})
+          end
         end
 
         private def opened_backend : Storage::Backend
