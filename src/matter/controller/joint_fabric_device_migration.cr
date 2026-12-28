@@ -15,6 +15,12 @@ module Matter
       ADMINISTRATOR_CAT_ID     = Cluster::JointFabricDatastore::ADMINISTRATOR_CAT.to_u32
       CERTIFICATE_SERIAL_BYTES = 8
 
+      def self.validate_device_ids!(old_node_id : UInt64, anchor_node_id : UInt64) : Nil
+        unless DataType::NodeId.valid_joint_fabric?(old_node_id) && DataType::NodeId.valid_joint_fabric?(anchor_node_id)
+          raise Matter::ConfigurationError.new("Migration requires valid Joint Fabric device IDs")
+        end
+      end
+
       enum Stage : UInt8
         Ready
         CommissioningAnchor
@@ -212,9 +218,9 @@ module Matter
                        @client : Client = Client.new,
                        @monotonic_now : Proc(Time::Instant) = -> { Time.instant },
                        @recovery_sleep : Proc(Time::Span, Nil) = ->(duration : Time::Span) { sleep duration })
-          if @old_node_id == DataType::NodeId::UNSPECIFIED || @anchor_node_id == DataType::NodeId::UNSPECIFIED ||
-             (@old_fabric.fabric_id == @anchor_fabric.fabric_id &&
-             @old_fabric.root_public_key == @anchor_fabric.root_public_key)
+          JointFabricDeviceMigration.validate_device_ids!(@old_node_id, @anchor_node_id)
+          if @old_fabric.fabric_id == @anchor_fabric.fabric_id &&
+             @old_fabric.root_public_key == @anchor_fabric.root_public_key
             raise Matter::ConfigurationError.new("Migration requires distinct B and Anchor fabric identities")
           end
           installed = @store.load.fabric_for(@anchor_fabric.fabric_id,
@@ -1036,8 +1042,8 @@ module Matter
 
         def initialize(@journal : Journal, @port : Port, @consent : Consent,
                        @save : SaveJournal)
+          JointFabricDeviceMigration.validate_device_ids!(@journal.old_node_id, @journal.anchor_node_id)
           if @journal.old_fabric_id == Fabric::RESERVED_FABRIC_ID || @journal.anchor_fabric_id == Fabric::RESERVED_FABRIC_ID ||
-             @journal.old_node_id == DataType::NodeId::UNSPECIFIED || @journal.anchor_node_id == DataType::NodeId::UNSPECIFIED ||
              @journal.old_root_public_key.empty? || @journal.anchor_root_public_key.empty? ||
              (@journal.old_fabric_id == @journal.anchor_fabric_id &&
              @journal.old_root_public_key == @journal.anchor_root_public_key)

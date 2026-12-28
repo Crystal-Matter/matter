@@ -118,6 +118,27 @@ private class MigrationCompletionNetworkPort < Migration::NetworkPort
 end
 
 describe Migration do
+  it "checks both Joint Fabric device IDs before resuming a migration" do
+    minimum = Matter::DataType::NodeId::OPERATIONAL_MINIMUM
+    limit = Matter::DataType::NodeId::JOINT_FABRIC_EXCLUSIVE_MAXIMUM
+    port = MigrationPort.new
+    save = ->(_item : Migration::Journal) { }
+    [Matter::DataType::NodeId::UNSPECIFIED, limit, UInt64::MAX].each do |invalid|
+      [{invalid, minimum}, {minimum, invalid}].each do |(old_id, anchor_id)|
+        journal = Migration::Journal.new(0xB001_u64, 0xA001_u64,
+          old_id, anchor_id, Bytes[1], Bytes[2], Migration::Stage::RemovingOldFabric)
+        expect_raises(Matter::ConfigurationError, /device IDs/) do
+          Migration::Workflow.new(journal, port, -> { true }, save)
+        end
+      end
+    end
+    port.calls.should be_empty
+
+    valid = Migration::Journal.new(0xB001_u64, 0xA001_u64,
+      minimum, limit - 1_u64, Bytes[1], Bytes[2])
+    Migration::Workflow.new(valid, port, -> { true }, save).journal.should eq(valid)
+  end
+
   it "requires exactly one committed source registration before Fabric B removal" do
     committed = MigrationDatastore::DatastoreStatusEntryStruct.new(MigrationDatastore::DatastoreStateEnum::Committed, 0_u32, 0_u8)
     pending = MigrationDatastore::DatastoreStatusEntryStruct.new(MigrationDatastore::DatastoreStateEnum::Pending, 0_u32, 0_u8)
@@ -950,8 +971,16 @@ describe Migration do
     peer = Socket::IPAddress.new("127.0.0.1", 5540)
     verifier = Matter::Controller::DeviceAttestationVerifier.new(
       Matter::Controller::AttestationTrustStore.matter_test_fixture)
+    issuer = Migration::CrossSignedIssuer.new(Bytes.empty, Bytes.empty, 0_u64, Bytes.empty, Bytes.empty)
+    limit = Matter::DataType::NodeId::JOINT_FABRIC_EXCLUSIVE_MAXIMUM
+    [{limit, 0xA201_u64}, {0xB201_u64, limit}].each do |(old_id, anchor_id)|
+      expect_raises(Matter::ConfigurationError, /device IDs/) do
+        Migration::NetworkPort.new(store, old_fabric, anchor, issuer, old_id, anchor_id,
+          peer, 0xB101_u64, peer, 1_u16, 0xA101_u64, peer, 1_u16,
+          "Existing device", 0xFFFF_0001_u32, verifier, timeout: 1.millisecond)
+      end
+    end
     expect_raises(Matter::ConfigurationError) do
-      issuer = Migration::CrossSignedIssuer.new(Bytes.empty, Bytes.empty, 0_u64, Bytes.empty, Bytes.empty)
       Migration::NetworkPort.new(store, old_fabric, anchor, issuer, 0xB201_u64, 0xA201_u64,
         peer, 0xB101_u64, peer, 1_u16, 0xA101_u64, peer, 1_u16,
         "Existing device", 0xFFFF_0001_u32, verifier, timeout: 1.millisecond)
