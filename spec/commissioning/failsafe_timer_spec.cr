@@ -78,6 +78,18 @@ module Matter::Commissioning
     end
 
     describe "re_arm" do
+      it "reports the new primary deadline while retaining the cumulative deadline" do
+        timer = FailsafeTimer.new(nil, 10_u16, 60_u16, -> { })
+        cumulative = timer.cumulative_time_remaining.as(Time::Span)
+        timer.re_arm(nil, 30_u16)
+        timer.primary_time_remaining.as(Time::Span).should be > 20.seconds
+        timer.cumulative_time_remaining.as(Time::Span).should be <= cumulative
+        timer.re_arm(nil, 5_u16)
+        timer.primary_time_remaining.as(Time::Span).should be <= 5.seconds
+      ensure
+        timer.try(&.close)
+      end
+
       it "extends primary timer without extending cumulative timer" do
         expired = Channel(Bool).new(1) # Buffered channel
         timer = FailsafeTimer.new(

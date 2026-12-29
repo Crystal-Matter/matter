@@ -382,32 +382,25 @@ module Matter
       it "extends failsafe timeout with re-arm" do
         general_comm = Cluster::GeneralCommissioning.new
 
-        # Initial arm
-        arm_request1 = Cluster::GeneralCommissioning::ArmFailSafeRequest.new(
-          expiry_length_seconds: 2_u16,
-          breadcrumb: 100_u64
-        )
-        general_comm.arm_failsafe(arm_request1, nil, true)
+        expired = Channel(Time::Instant).new(1)
+        general_comm.on_failsafe_expired = -> { expired.send(Time.instant); nil }
+        initial = Cluster::GeneralCommissioning::ArmFailSafeRequest.new(1_u16, 100_u64)
+        general_comm.arm_failsafe(initial, nil, true).error_code.should eq(Cluster::GeneralCommissioning::CommissioningError::OK)
 
-        # Wait 1 second
-        sleep 1.0.seconds
-
-        # Re-arm with 2 more seconds
-        arm_request2 = Cluster::GeneralCommissioning::ArmFailSafeRequest.new(
-          expiry_length_seconds: 2_u16,
-          breadcrumb: 200_u64
-        )
-        response = general_comm.arm_failsafe(arm_request2, nil, true)
-
+        # Observe when the callback fires, even if the test fiber wakes up late.
+        extension = Cluster::GeneralCommissioning::ArmFailSafeRequest.new(3_u16, 200_u64)
+        started = Time.instant
+        response = general_comm.arm_failsafe(extension, nil, true)
         response.error_code.should eq(Cluster::GeneralCommissioning::CommissioningError::OK)
         general_comm.breadcrumb.should eq(200_u64)
-
-        # Failsafe should still be armed after original timeout
-        sleep 1.5.seconds
         general_comm.failsafe_armed?.should be_true
 
-        # But should expire after re-armed timeout
-        sleep 1.0.seconds
+        select
+        when finished = expired.receive
+          (finished - started).should be >= 2900.milliseconds
+        when timeout(6.seconds)
+          fail "Re-armed fail-safe did not expire"
+        end
         general_comm.failsafe_armed?.should be_false
       end
 
