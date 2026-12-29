@@ -157,6 +157,15 @@ module Matter
                        @original_node_id : UInt64? = nil)
         end
 
+        def matches_controller?(fabric : FabricInfo) : Bool
+          @fabric_id == fabric.fabric_id && @root_public_key == fabric.root_public_key &&
+            @controller_node_id == fabric.controller_node_id
+        end
+
+        def matches_peer?(peer : Socket::IPAddress) : Bool
+          @peer_address == OperationalPeerResolver.address_hint(peer) && @peer_port == peer.port
+        end
+
         def add_admin_request : Cluster::JointFabricDatastore::AddAdminRequest
           Cluster::JointFabricDatastore::AddAdminRequest.new(@node_id, @friendly_name, @vendor_id, @icac)
         end
@@ -287,8 +296,7 @@ module Matter
           pending = @pending || raise Matter::CommissioningError.new("No deferred Joint Commissioning registration")
           key = pending.joiner_icac_public_key ||
                 raise Matter::CommissioningError.new("Deferred registration lacks authenticated ICAC key")
-          unless pending.handoff_nonce == nonce && pending.fabric_id == fabric.fabric_id &&
-                 pending.root_public_key == fabric.root_public_key
+          unless pending.handoff_nonce == nonce && pending.matches_controller?(fabric) && pending.matches_peer?(peer)
             raise Matter::AuthenticationError.new("Deferred Joint Commissioning result identity differs")
           end
           JointCommissioning.validate_cross_signed_icac(icac, fabric, key, @icac_id)
@@ -300,7 +308,7 @@ module Matter
 
         def after_deferred_handoff(fabric : FabricInfo, node_id : UInt64,
                                    peer : Socket::IPAddress) : Nil
-          complete_pending(fabric, node_id)
+          complete_pending(fabric, node_id, peer)
           @verified_joiner = nil
           @pending_node_id = nil
         end
@@ -399,7 +407,7 @@ module Matter
           unless @verified_joiner && @pending_node_id == node_id
             raise Matter::CommissioningError.new("Completed Joint Commissioning lacks cross-signed ICAC")
           end
-          complete_pending(fabric, node_id)
+          complete_pending(fabric, node_id, peer)
           @verified_joiner = nil
           @pending_node_id = nil
         end
@@ -407,10 +415,8 @@ module Matter
         def complete_acknowledged(fabric : FabricInfo, node_id : UInt64,
                                   peer : Socket::IPAddress) : Nil
           pending = @pending
-          unless pending && pending.node_id == node_id && pending.fabric_id == fabric.fabric_id &&
-                 pending.root_public_key == fabric.root_public_key &&
-                 pending.peer_address == OperationalPeerResolver.address_hint(peer) &&
-                 pending.peer_port == peer.port && pending.icac.size > 0
+          unless pending && pending.node_id == node_id && pending.matches_controller?(fabric) &&
+                 pending.matches_peer?(peer) && pending.icac.size > 0
             raise Matter::CommissioningError.new("Joint Commissioning completion does not match pending registration")
           end
           pending.completion_acknowledged = true
@@ -446,11 +452,11 @@ module Matter
           @pending = nil
         end
 
-        private def complete_pending(fabric : FabricInfo, node_id : UInt64) : Nil
+        private def complete_pending(fabric : FabricInfo, node_id : UInt64, peer : Socket::IPAddress? = nil) : Nil
           pending = @pending
-          unless pending && pending.node_id == node_id && pending.fabric_id == fabric.fabric_id &&
-                 pending.root_public_key == fabric.root_public_key
-            raise Matter::CommissioningError.new("Joint Commissioning pending registration does not match fabric")
+          unless pending && pending.node_id == node_id && pending.matches_controller?(fabric) &&
+                 (peer.nil? || pending.matches_peer?(peer))
+            raise Matter::CommissioningError.new("Joint Commissioning pending registration does not match controller or peer")
           end
           @register_admin.call(pending.add_admin_request)
           @persist_icac.call(node_id, pending.icac)
@@ -649,9 +655,7 @@ module Matter
           end
           unless pending.original_fabric_id == original_fabric.fabric_id &&
                  pending.original_root_public_key == original_fabric.root_public_key &&
-                 pending.original_node_id == original_node_id &&
-                 pending.peer_address == OperationalPeerResolver.address_hint(peer) &&
-                 pending.peer_port == peer.port
+                 pending.original_node_id == original_node_id && pending.matches_peer?(peer)
             raise Matter::AuthenticationError.new("Original fabric or peer differs from pending Joint Commissioning identity")
           end
           handoff = pending.handoff_nonce.try do |nonce|
