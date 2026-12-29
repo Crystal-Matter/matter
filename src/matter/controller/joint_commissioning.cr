@@ -167,6 +167,18 @@ module Matter
           @peer_address == OperationalPeerResolver.address_hint(peer) && @peer_port == peer.port
         end
 
+        def validate_saved_icac!(fabric : FabricInfo, icac_id : UInt64) : Nil
+          # Deferred registration is saved before the Anchor returns the ICAC.
+          return if @icac.empty? && @handoff_nonce && !completion_acknowledged?
+          raise Matter::CertificateError.new("Joint Commissioning registration lacks an ICAC") if @icac.empty?
+          if key = @joiner_icac_public_key
+            JointCommissioning.validate_cross_signed_icac(@icac, fabric, key, icac_id)
+          elsif @handoff_nonce
+            # Older direct registrations did not store the joiner key.
+            raise Matter::CertificateError.new("Deferred registration lacks authenticated ICAC key")
+          end
+        end
+
         def add_admin_request : Cluster::JointFabricDatastore::AddAdminRequest
           Cluster::JointFabricDatastore::AddAdminRequest.new(@node_id, @friendly_name, @vendor_id, @icac)
         end
@@ -389,6 +401,7 @@ module Matter
           pending = PendingRegistration.new(fabric.fabric_id, fabric.controller_node_id,
             fabric.root_public_key, node_id, joiner.fabric.descriptor.vendor_id,
             @administrator_name, icac, OperationalPeerResolver.address_hint(peer), peer.port,
+            joiner_icac_public_key: joiner.icac_public_key,
             fail_safe_deadline_unix: @fail_safe_deadline_unix,
             fail_safe_max_seconds: @fail_safe_max_seconds,
             original_fabric_id: joiner.fabric.descriptor.fabric_id,
@@ -459,6 +472,7 @@ module Matter
                  (peer.nil? || pending.matches_peer?(peer))
             raise Matter::CommissioningError.new("Joint Commissioning pending registration does not match controller or peer")
           end
+          raise Matter::CertificateError.new("Joint Commissioning registration lacks an ICAC") if pending.icac.empty?
           @register_admin.call(pending.add_admin_request)
           @persist_icac.call(node_id, pending.icac)
           @save_pending.call(nil)
@@ -507,6 +521,7 @@ module Matter
           fabric = @store.load.fabric_for(@fabric_id, @root_public_key, @controller_node_id)
           validate_anchor_fabric(fabric, anchor_cat_version)
           initial_pending = load_pending
+          initial_pending.try(&.validate_saved_icac!(fabric, icac_id))
           @hooks = CommissionerHooks.new(
             administrator_fabric_index, administrator_endpoint, @administrator_name,
             administrator_cat_version, anchor_cat_version, icac_id, trust,

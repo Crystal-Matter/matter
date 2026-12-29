@@ -954,15 +954,39 @@ describe Matter::Controller::JointCommissioning do
         fabric.controller_node_id, 9_u64, "wrong-nonce")
     end
     datastore = Matter::Cluster::JointFabricDatastore.new(Matter::DataType::EndpointNumber.new(1_u16))
-    workflow = Matter::Controller::JointCommissioning::Workflow.new(store, fabric.fabric_id, fabric.root_public_key,
-      fabric.controller_node_id, 1_u8, 1_u16, "Joining Administrator", 1_u16, 1_u16,
-      2_u64, JointTestTrust.new,
-      ->(_im : Matter::Controller::ImClient, _session : Matter::Session::SecureContext, _peer : Socket::IPAddress, _joiner : Matter::Controller::JointCommissioning::VerifiedJoiner) { true },
-      ->(_joiner : Matter::Controller::JointCommissioning::VerifiedJoiner) { true },
-      ->(request : Matter::Cluster::JointFabricDatastore::AddAdminRequest) {
-        joint.add_admin_once(datastore, request); nil
-      },
-      ->(_fabric : Matter::Controller::FabricInfo, _node : UInt64, _peer : Socket::IPAddress, _endpoint : UInt16, _key : Bytes, _icac_id : UInt64) { Bytes.empty })
+    client = Matter::Controller::Client.new
+    build_workflow = -> {
+      Matter::Controller::JointCommissioning::Workflow.new(store, fabric.fabric_id, fabric.root_public_key,
+        fabric.controller_node_id, 1_u8, 1_u16, "Joining Administrator", 1_u16, 1_u16,
+        2_u64, JointTestTrust.new,
+        ->(_im : Matter::Controller::ImClient, _session : Matter::Session::SecureContext, _peer : Socket::IPAddress, _joiner : Matter::Controller::JointCommissioning::VerifiedJoiner) { true },
+        ->(_joiner : Matter::Controller::JointCommissioning::VerifiedJoiner) { true },
+        ->(request : Matter::Cluster::JointFabricDatastore::AddAdminRequest) {
+          joint.add_admin_once(datastore, request); nil
+        },
+        ->(_fabric : Matter::Controller::FabricInfo, _node : UInt64, _peer : Socket::IPAddress, _endpoint : UInt16, _key : Bytes, _icac_id : UInt64) { Bytes.empty }, client: client)
+    }
+    wrong_icac = Matter::Crypto::MatterCertificate::Builder.intermediate(
+      crypto.create_key_pair.public_key, fabric.fabric_id, 2_u64,
+      fabric.certificate_authority_key, 1_u64, Bytes[0x0D], crypto)
+    direct = Matter::Controller::JointCommissioning::PendingRegistration.new(
+      fabric.fabric_id, fabric.controller_node_id, fabric.root_public_key, 9_u64,
+      0xFFF2_u16, "Joining Administrator", icac, joiner_icac_public_key: joiner_key.public_key)
+    direct.validate_saved_icac!(fabric, 2_u64)
+    direct.icac = wrong_icac
+    expect_raises(Matter::CertificateError) { direct.validate_saved_icac!(fabric, 2_u64) }
+    [Bytes.empty, wrong_icac].each do |certificate|
+      invalid = pending
+      invalid.icac = certificate
+      store.backend.write("joint_commissioning", "pending-#{key}", invalid.to_document)
+      expect_raises(Matter::CertificateError) { build_workflow.call }
+      store.backend.read("joint_commissioning", "pending-#{key}").should eq(invalid.to_document)
+      store.load.pending_handoffs.size.should eq(1)
+      store.load.nodes.should be_empty
+      datastore.admin_list.should be_empty
+    end
+    store.backend.write("joint_commissioning", "pending-#{key}", pending.to_document)
+    workflow = build_workflow.call
     original = state.pending_handoffs.first
     changed = Matter::Controller::PendingCommissioningHandoff.new(
       fabric.fabric_id, fabric.root_public_key, fabric.controller_node_id,
@@ -978,7 +1002,7 @@ describe Matter::Controller::JointCommissioning do
     store.load.nodes[9_u64].address.should eq("127.0.0.1")
     datastore.admin_list.first.icac.should eq(icac)
   ensure
-    workflow.try(&.close)
+    client.try(&.close)
   end
 
   it "retries an interrupted AddICAC only after authenticated original-fabric absence proof" do
