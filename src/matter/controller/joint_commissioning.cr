@@ -10,6 +10,7 @@ require "./vid_verification"
 require "./commissioning/commissioner"
 require "./pairing/case_pairing"
 require "./joint_fabric_peer_authentication"
+require "./joint_fabric_removal"
 
 module Matter
   module Controller
@@ -676,6 +677,7 @@ module Matter
                  end
             raise Matter::AuthenticationError.new("Original fabric is absent from authenticated device Fabrics")
           end
+          JointFabricRemoval.validate_fabric_list!(entries)
           if entries.any? do |entry|
                entry.fabric_id == pending.fabric_id &&
                entry.root_public_key == pending.root_public_key
