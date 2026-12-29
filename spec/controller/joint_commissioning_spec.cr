@@ -27,6 +27,8 @@ private class JointRecoveryPort < Matter::Controller::JointCommissioning::Recove
 end
 
 private class JointDescriptorIm < Matter::Controller::ImClient
+  property groups : Array(Matter::Cluster::JointFabricDatastore::DatastoreGroupInformationEntryStruct)?
+
   def initialize(client : Matter::Controller::Client)
     super(client)
   end
@@ -39,8 +41,8 @@ private class JointDescriptorIm < Matter::Controller::ImClient
             elsif cluster_id == Matter::Cluster::JointFabricDatastore::CLUSTER_ID
               group = Matter::Cluster::JointFabricDatastore::DatastoreGroupInformationEntryStruct
               privilege = Matter::Cluster::JointFabricDatastore::DatastoreAccessControlEntryPrivilegeEnum::Administer
-              [group.new(1_u64, "Administrators", nil, 0xFFFF_u16, 1_u16, privilege),
-               group.new(2_u64, "Anchor", nil, 0xFFFE_u16, 1_u16, privilege)].to_tlv
+              (@groups || [group.new(1_u64, "Administrators", nil, 0xFFFF_u16, 1_u16, privilege),
+                           group.new(2_u64, "Anchor", nil, 0xFFFE_u16, 1_u16, privilege)]).to_tlv
             elsif endpoint_id == 0_u16
               case attribute_id
               when Matter::Cluster::Descriptor::ATTR_PARTS_LIST
@@ -309,6 +311,32 @@ describe Matter::Controller::JointCommissioning do
     Matter::Controller::JointCommissioning.read_administrator_fabric_index(im, session, peer, endpoint).should eq(2_u8)
     Matter::Controller::JointCommissioning.read_joint_cat_versions(im, session, peer, endpoint).should eq({1_u16, 1_u16})
     client.close
+  end
+
+  it "requires one valid version per reserved CAT before issuing credentials" do
+    client = Matter::Controller::Client.new
+    im = JointDescriptorIm.new(client)
+    session = Matter::Session::SecureContext.new(1_u16, 2_u16,
+      Matter::Session::SessionType::Unicast, Bytes.new(16), Bytes.new(16))
+    peer = Socket::IPAddress.new("127.0.0.1", 5540)
+    group = Matter::Cluster::JointFabricDatastore::DatastoreGroupInformationEntryStruct
+    privilege = Matter::Cluster::JointFabricDatastore::DatastoreAccessControlEntryPrivilegeEnum::Administer
+    admin = group.new(1_u64, "Administrators", nil, 0xFFFF_u16, 2_u16, privilege)
+    anchor = group.new(2_u64, "Anchor", nil, 0xFFFE_u16, 0xFFFE_u16, privilege)
+    read = -> { Matter::Controller::JointCommissioning.read_joint_cat_versions(im, session, peer, 1_u16) }
+    im.groups = [anchor, admin]
+    read.call.should eq({2_u16, 0xFFFE_u16})
+    [{admin, anchor}, {anchor, admin}].each do |(target, other)|
+      duplicate = group.new(3_u64, "Duplicate", nil, target.group_cat, nil, privilege)
+      im.groups = [target, other, duplicate]
+      expect_raises(Matter::AuthenticationError) { read.call }
+      [nil, 0_u16, UInt16::MAX].each do |version|
+        im.groups = [other, group.new(3_u64, "Invalid", nil, target.group_cat, version, privilege)]
+        expect_raises(Matter::AuthenticationError) { read.call }
+      end
+    end
+  ensure
+    client.try(&.close)
   end
 
   it "skips a stale Descriptor Administrator with a null fabric index" do
