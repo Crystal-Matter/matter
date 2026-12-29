@@ -826,6 +826,23 @@ describe Matter::Controller::JointCommissioning do
         end
         Matter::Controller::JointCommissioning::Workflow::HandoffResult.new(result_nonce, icac).as(Matter::Controller::JointCommissioning::Workflow::HandoffResult?)
       })
+    other_controller = Matter::Controller::FabricInfo.new(fabric.fabric_id, 6_u64,
+      fabric.ipk_value, fabric.root_cert, fabric.root_public_key,
+      fabric.controller_noc, fabric.controller_private_key)
+    peer = Socket::IPAddress.new(original.address, original.port)
+    wrong_peer = Socket::IPAddress.new(original.address, original.port + 1)
+    [{other_controller, peer}, {fabric, wrong_peer}].each do |(identity, address)|
+      expect_raises(Matter::AuthenticationError, /result identity/) do
+        workflow.hooks.reconcile_handoff_result(identity, original.nonce, icac, address)
+      end
+      expect_raises(Matter::CommissioningError, /pending registration/) do
+        workflow.hooks.after_deferred_handoff(identity, original.node_id, address)
+      end
+      workflow.hooks.pending_matches?(pending).should be_true
+      store.backend.read("joint_commissioning", "pending-#{key}").should eq(pending.to_document)
+      workflow.stored_icac(original.node_id).should be_nil
+      datastore.admin_list.should be_empty
+    end
     expect_raises(Matter::AuthenticationError, /nonce mismatch/) { workflow.resume_pending }
     store.load.nodes.should be_empty
     result_nonce = "fresh-nonce"
