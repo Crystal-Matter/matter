@@ -17,12 +17,11 @@ module Matter
       property associated_fabric_index : UInt8?
 
       @completed : Bool
-      @primary_channel : Channel(Nil)?
-      @cumulative_channel : Channel(Nil)?
+      @primary_channel : Channel(Nil)
+      @cumulative_channel : Channel(Nil)
       @expiry_callback : Proc(Nil)
-      @start_time : Time
-      @primary_expiry : Time::Span
-      @cumulative_expiry : Time::Span
+      @primary_expiry : Time::Instant
+      @cumulative_expiry : Time::Instant
 
       # Create a new failsafe timer with dual timer architecture
       #
@@ -38,15 +37,15 @@ module Matter
       )
         @associated_fabric_index = fabric_index
         @completed = false
-        @start_time = Time.utc
-        @primary_expiry = expiry_length.seconds
-        @cumulative_expiry = max_cumulative.seconds
+        now = Time.instant
+        @primary_expiry = now + expiry_length.seconds
+        @cumulative_expiry = now + max_cumulative.seconds
 
         # Start both timers
         @primary_channel = Channel(Nil).new
         @cumulative_channel = Channel(Nil).new
-        start_primary_timer(expiry_length.seconds)
-        start_cumulative_timer(max_cumulative.seconds)
+        start_timer(@primary_channel, @primary_expiry, "Primary")
+        start_timer(@cumulative_channel, @cumulative_expiry, "Cumulative")
 
         Log.info { "Failsafe armed: primary=#{expiry_length}s, cumulative=#{max_cumulative}s, fabric=#{fabric_index || "PASE"}" }
       end
@@ -76,14 +75,10 @@ module Matter
           return
         end
 
-        # Stop old primary timer
-        if channel = @primary_channel
-          signal_cancel(channel)
-        end
-
-        # Start new primary timer
+        @primary_channel.close
+        @primary_expiry = Time.instant + expiry_length.seconds
         @primary_channel = Channel(Nil).new
-        start_primary_timer(expiry_length.seconds)
+        start_timer(@primary_channel, @primary_expiry, "Primary")
 
         Log.info { "Failsafe re-armed: primary=#{expiry_length}s, cumulative continues" }
       end
@@ -97,15 +92,9 @@ module Matter
 
         @completed = true
 
-        # Stop both timers (spawn to avoid deadlock if called from timer fiber)
-        spawn do
-          if channel = @primary_channel
-            signal_cancel(channel)
-          end
-          if channel = @cumulative_channel
-            signal_cancel(channel)
-          end
-        end
+        # Closing also works when the expiring fiber has stopped receiving.
+        @primary_channel.close
+        @cumulative_channel.close
 
         Log.info { "Failsafe completed successfully" }
       end
@@ -116,7 +105,7 @@ module Matter
       def expire : Nil
         return if @completed
 
-        complete # Stop timers
+        complete
 
         Log.warn { "Failsafe expired - triggering rollback" }
 
@@ -141,8 +130,7 @@ module Matter
       def primary_time_remaining : Time::Span?
         return if @completed
 
-        elapsed = Time.utc - @start_time
-        remaining = @primary_expiry - elapsed
+        remaining = @primary_expiry - Time.instant
         remaining > Time::Span.zero ? remaining : nil
       end
 
@@ -150,72 +138,30 @@ module Matter
       def cumulative_time_remaining : Time::Span?
         return if @completed
 
-        elapsed = Time.utc - @start_time
-        remaining = @cumulative_expiry - elapsed
+        remaining = @cumulative_expiry - Time.instant
         remaining > Time::Span.zero ? remaining : nil
       end
 
-      # Start the primary failsafe timer
-      #
-      # Can be stopped and restarted on re-arm.
-      private def start_primary_timer(duration : Time::Span) : Nil
-        channel = @primary_channel
-        return unless channel
-
-        spawn(name: "Failsafe Primary Timer") do
-          select
-          when timeout(duration)
-            unless @completed
-              Log.warn { "Primary failsafe timer expired after #{duration}" }
-              expire
+      private def start_timer(channel : Channel(Nil), deadline : Time::Instant, name : String) : Nil
+        spawn(name: "Failsafe #{name} Timer") do
+          remaining = deadline - Time.instant
+          if remaining > Time::Span.zero
+            select
+            when channel.receive?
+              # Cancelled by completion or re-arm.
+            when timeout(remaining)
             end
-          when channel.receive
-            # Timer cancelled
+          end
+          # A re-arm may have retired this timer while its timeout was ready.
+          unless @completed || channel.closed?
+            Log.warn { "#{name} failsafe timer expired" }
+            expire
           end
         end
       end
 
-      # Start the cumulative failsafe timer
-      #
-      # Never stopped or restarted - provides hard upper bound on total commissioning time.
-      private def start_cumulative_timer(duration : Time::Span) : Nil
-        channel = @cumulative_channel
-        return unless channel
-
-        spawn(name: "Failsafe Cumulative Timer") do
-          select
-          when timeout(duration)
-            unless @completed
-              Log.warn { "Cumulative failsafe timer expired after #{duration}" }
-              expire
-            end
-          when channel.receive
-            # Timer cancelled
-          end
-        end
-      end
-
-      # Close and cleanup the failsafe timer
-      #
-      # Should be called when the context is destroyed to ensure clean shutdown.
       def close : Nil
-        return if @completed
-
-        @completed = true
-
-        if channel = @primary_channel
-          signal_cancel(channel)
-        end
-        if channel = @cumulative_channel
-          signal_cancel(channel)
-        end
-      end
-
-      # Signal a timer fiber to stop; a timer that already finished has closed
-      # its channel and needs no signal.
-      private def signal_cancel(channel : Channel(Nil)) : Nil
-        channel.send(nil)
-      rescue Channel::ClosedError
+        complete
       end
     end
   end
