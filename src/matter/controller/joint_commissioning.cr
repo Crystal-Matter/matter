@@ -886,26 +886,28 @@ module Matter
           JointFabricPeerAuthentication.verify_anchor!(session,
             fabric.root_cert, fabric.fabric_id)
           im = ImClient.new(@client, @timeout)
-          report = im.read_attribute(session: session, peer: peer,
-            endpoint_id: @datastore_endpoint,
-            cluster_id: Cluster::JointFabricDatastore::CLUSTER_ID,
-            attribute_id: Cluster::JointFabricDatastore::ATTR_ADMIN_LIST)
-          data = report.attribute_reports.try(&.find(&.attribute_data)).try(&.attribute_data).try(&.data)
-          raise Matter::ProtocolError.new("Datastore AdminList read omitted data") unless data
-          admins = Array(Cluster::JointFabricDatastore::DatastoreAdministratorInformationEntryStruct).from_tlv(data.to_slice)
-          if existing = admins.find(&.node_id.==(request.node_id))
-            unless existing.friendly_name == request.friendly_name &&
-                   existing.vendor_id == request.vendor_id && existing.icac == request.icac
-              raise Matter::CommissioningError.new("Datastore already has a different Administrator record for this Node ID")
-            end
-            return
-          end
+          return if JointCommissioning.admin_registered?(read_admins(im, session, peer), request)
+
           response = im.invoke(session: session, peer: peer,
             endpoint_id: @datastore_endpoint,
             cluster_id: Cluster::JointFabricDatastore::CLUSTER_ID,
             command_id: Cluster::JointFabricDatastore::CMD_ADD_ADMIN,
             fields: request.to_slice)
           JointCommissioning.assert_status_success(response)
+          unless JointCommissioning.admin_registered?(read_admins(im, session, peer), request)
+            raise Matter::CommissioningError.new("Datastore AddAdmin succeeded but AdminList omitted the Administrator")
+          end
+        end
+
+        private def read_admins(im : ImClient, session : Session::SecureContext,
+                                peer : Socket::IPAddress) : Array(Cluster::JointFabricDatastore::DatastoreAdministratorInformationEntryStruct)
+          report = im.read_attribute(session: session, peer: peer,
+            endpoint_id: @datastore_endpoint,
+            cluster_id: Cluster::JointFabricDatastore::CLUSTER_ID,
+            attribute_id: Cluster::JointFabricDatastore::ATTR_ADMIN_LIST)
+          data = report.attribute_reports.try(&.find(&.attribute_data)).try(&.attribute_data).try(&.data)
+          raise Matter::ProtocolError.new("Datastore AdminList read omitted data") unless data
+          Array(Cluster::JointFabricDatastore::DatastoreAdministratorInformationEntryStruct).from_tlv(data.to_slice)
         end
       end
 
@@ -1163,18 +1165,27 @@ module Matter
         Array(T).from_tlv(data.to_slice)
       end
 
+      def admin_registered?(admins : Array(Cluster::JointFabricDatastore::DatastoreAdministratorInformationEntryStruct),
+                            request : Cluster::JointFabricDatastore::AddAdminRequest) : Bool
+        matches = admins.select(&.node_id.==(request.node_id))
+        return false if matches.empty?
+        if matches.size > 1
+          raise Matter::CommissioningError.new("Datastore has duplicate Administrator records for this Node ID")
+        end
+        existing = matches.first
+        unless existing.friendly_name == request.friendly_name &&
+               existing.vendor_id == request.vendor_id && existing.icac == request.icac
+          raise Matter::CommissioningError.new("Datastore has a conflicting Administrator record")
+        end
+        true
+      end
+
       # Local Datastore adapter for the resumable completion callback. A retry
       # may find the record already committed if the process stopped between
       # AddAdmin and clearing PendingRegistration.
       def add_admin_once(datastore : Cluster::JointFabricDatastore,
                          request : Cluster::JointFabricDatastore::AddAdminRequest) : Nil
-        if existing = datastore.admin_list.find(&.node_id.==(request.node_id))
-          unless existing.friendly_name == request.friendly_name &&
-                 existing.vendor_id == request.vendor_id && existing.icac == request.icac
-            raise Matter::CommissioningError.new("Datastore has a conflicting Administrator record")
-          end
-          return
-        end
+        return if admin_registered?(datastore.admin_list, request)
         outcome = datastore.add_admin(request)
         raise Matter::CommissioningError.new("Datastore AddAdmin failed (#{outcome})") unless outcome.success?
       end
