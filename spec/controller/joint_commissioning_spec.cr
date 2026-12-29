@@ -229,6 +229,26 @@ describe Matter::Controller::JointCommissioning do
     end
   end
 
+  it "requires a unique matching Administrator record before accepting AddAdmin" do
+    joint = Matter::Controller::JointCommissioning
+    entry = Matter::Cluster::JointFabricDatastore::DatastoreAdministratorInformationEntryStruct
+    request = Matter::Cluster::JointFabricDatastore::AddAdminRequest.new(
+      9_u64, "Joining Administrator", 0x1234_u16, Bytes[1, 2, 3])
+    other = entry.new(10_u64, request.friendly_name, request.vendor_id, request.icac)
+    exact = entry.new(request.node_id, request.friendly_name, request.vendor_id, request.icac)
+    changed = entry.new(request.node_id, request.friendly_name, request.vendor_id, Bytes[4])
+    joint.admin_registered?([other], request).should be_false
+    joint.admin_registered?([other, exact], request).should be_true
+    expect_raises(Matter::CommissioningError, /conflicting/) do
+      joint.admin_registered?([changed], request)
+    end
+    [[exact, exact], [exact, changed], [changed, exact]].each do |entries|
+      expect_raises(Matter::CommissioningError, /duplicate/) do
+        joint.admin_registered?(entries, request)
+      end
+    end
+  end
+
   it "resumes post-commissioning registration after a storage failure" do
     controller_key = crypto.create_key_pair
     fabric = Matter::Controller::FabricInfo.new(
