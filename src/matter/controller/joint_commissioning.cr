@@ -1053,13 +1053,21 @@ module Matter
         data = report.attribute_reports.try(&.find(&.attribute_data)).try(&.attribute_data).try(&.data)
         raise Matter::ProtocolError.new("Joint Fabric Datastore GroupList read omitted data") unless data
         groups = Array(Cluster::JointFabricDatastore::DatastoreGroupInformationEntryStruct).from_tlv(data.to_slice)
-        admin_versions = groups.select(&.group_cat.==(Cluster::JointFabricDatastore::ADMINISTRATOR_CAT)).compact_map(&.group_cat_version)
-        anchor_versions = groups.select(&.group_cat.==(Cluster::JointFabricDatastore::ANCHOR_CAT)).compact_map(&.group_cat_version)
-        unless admin_versions.size == 1 && anchor_versions.size == 1 &&
-               admin_versions.first != 0_u16 && anchor_versions.first != 0_u16
-          raise Matter::AuthenticationError.new("Joining Datastore lacks unique Joint Fabric CAT versions")
+        {joint_cat_version(groups, Cluster::JointFabricDatastore::ADMINISTRATOR_CAT),
+         joint_cat_version(groups, Cluster::JointFabricDatastore::ANCHOR_CAT)}
+      end
+
+      private def joint_cat_version(groups : Array(Cluster::JointFabricDatastore::DatastoreGroupInformationEntryStruct),
+                                    cat : UInt16) : UInt16
+        matches = groups.select(&.group_cat.==(cat))
+        unless matches.size == 1
+          raise Matter::AuthenticationError.new("Joining Datastore lacks a unique Joint Fabric CAT entry")
         end
-        {admin_versions.first, anchor_versions.first}
+        version = matches.first.group_cat_version
+        unless version && Cluster::JointFabricDatastore::FIRST_GROUP_CAT_VERSION <= version < Cluster::JointFabricDatastore::RESERVED_GROUP_CAT_VERSION
+          raise Matter::AuthenticationError.new("Joining Datastore has an invalid Joint Fabric CAT version")
+        end
+        version
       end
 
       # The joining Administrator performs this independently against the
