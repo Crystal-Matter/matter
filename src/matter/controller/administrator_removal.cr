@@ -14,6 +14,10 @@ module Matter
     module AdministratorRemoval
       alias Datastore = Cluster::JointFabricDatastore
 
+      def self.valid_cat_rotation?(previous : UInt16, target : UInt16) : Bool
+        Datastore::FIRST_GROUP_CAT_VERSION <= previous < target < Datastore::RESERVED_GROUP_CAT_VERSION
+      end
+
       enum Stage : UInt8
         Ready
         RemovingFabric
@@ -253,7 +257,7 @@ module Matter
           end
           current_version = @datastore.group_list.find(&.group_cat.==(Cluster::JointFabricDatastore::ADMINISTRATOR_CAT)).try(&.group_cat_version)
           next_version = @journal.administrator_cat_version
-          unless current_version && next_version && next_version > current_version
+          unless current_version && next_version && AdministratorRemoval.valid_cat_rotation?(current_version, next_version)
             raise Matter::ConfigurationError.new("Administrator removal requires a newer Administrator CAT version")
           end
           if prior_version = @journal.prior_administrator_cat_version
@@ -356,7 +360,7 @@ module Matter
           target_version = journal.administrator_cat_version
           prior_version = journal.prior_administrator_cat_version
           current_version = datastore.group_list.find(&.group_cat.==(Datastore::ADMINISTRATOR_CAT)).try(&.group_cat_version)
-          unless prior_version && target_version && target_version > prior_version && current_version == prior_version &&
+          unless prior_version && target_version && AdministratorRemoval.valid_cat_rotation?(prior_version, target_version) && current_version == prior_version &&
                  journal.rotated_nodes.empty? && journal.active_node_id.nil?
             raise Matter::CommissioningError.new("Anchor Datastore differs from the pre-rotation snapshot")
           end
@@ -397,7 +401,7 @@ module Matter
           target_version = journal.administrator_cat_version
           prior_version = journal.prior_administrator_cat_version
           current_version = datastore.group_list.find(&.group_cat.==(Cluster::JointFabricDatastore::ADMINISTRATOR_CAT)).try(&.group_cat_version)
-          unless prior_version && target_version && target_version > prior_version && current_version == prior_version &&
+          unless prior_version && target_version && AdministratorRemoval.valid_cat_rotation?(prior_version, target_version) && current_version == prior_version &&
                  journal.outgoing_admin_entry == matching_admins.first.to_slice &&
                  journal.rotated_nodes.empty? && journal.active_node_id.nil?
             raise Matter::CommissioningError.new("Anchor Datastore differs from the pre-removal snapshot")
@@ -435,7 +439,7 @@ module Matter
           previous = journal.prior_administrator_cat_version
           target = journal.administrator_cat_version
           current = datastore.group_list.find(&.group_cat.==(Datastore::ADMINISTRATOR_CAT)).try(&.group_cat_version)
-          unless previous && target && target > previous && current == target &&
+          unless previous && target && AdministratorRemoval.valid_cat_rotation?(previous, target) && current == target &&
                  journal.rotated_nodes.empty? && journal.active_node_id.nil?
             raise Matter::CommissioningError.new("Anchor Datastore CAT differs from the pending rotation")
           end
@@ -495,7 +499,7 @@ module Matter
           previous = journal.prior_administrator_cat_version.as(UInt16)
           target = journal.administrator_cat_version.as(UInt16)
           current = datastore.group_list.find(&.group_cat.==(Datastore::ADMINISTRATOR_CAT)).try(&.group_cat_version)
-          unless target > previous && current == target
+          unless AdministratorRemoval.valid_cat_rotation?(previous, target) && current == target
             raise Matter::CommissioningError.new("Participant rotation CAT differs from frozen removal journal")
           end
           updated = journal.detached_copy
@@ -567,7 +571,7 @@ module Matter
           current = @datastore.group_list.find(&.group_cat.==(Datastore::ADMINISTRATOR_CAT)).try(&.group_cat_version)
           # Local preparation persists the target before UpdateNOC. A verified
           # no-effect retry returns to DatastoreRemoved with that target intact.
-          unless previous && target && target > previous && (current == previous || current == target)
+          unless previous && target && AdministratorRemoval.valid_cat_rotation?(previous, target) && (current == previous || current == target)
             raise Matter::CommissioningError.new("Administrator CAT changed before Anchor rotation")
           end
         end
@@ -579,7 +583,7 @@ module Matter
           prior_version = @journal.prior_administrator_cat_version
           target_version = @journal.administrator_cat_version
           current_version = @datastore.group_list.find(&.group_cat.==(Datastore::ADMINISTRATOR_CAT)).try(&.group_cat_version)
-          unless prior_version && target_version && target_version > prior_version && current_version == prior_version
+          unless prior_version && target_version && AdministratorRemoval.valid_cat_rotation?(prior_version, target_version) && current_version == prior_version
             raise Matter::CommissioningError.new("Administrator CAT changed since removal was prepared")
           end
           unless @journal.outgoing_admin_entry == outgoing_entry!
