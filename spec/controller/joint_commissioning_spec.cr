@@ -606,6 +606,21 @@ describe Matter::Controller::JointCommissioning do
     end
   end
 
+  it "applies Datastore CAT version bounds to local Anchor identities" do
+    joint = Matter::Controller::JointCommissioning
+    bootstrap = joint.bootstrap_anchor_fabric(0x1234_u64, 5_u64, 0xFFF1_u16, 0xFFFE_u16, 0xFFFE_u16, crypto: crypto)
+    joint.require_administrator_cat!(bootstrap.fabric.controller_noc, 0xFFFE_u16)
+    key = crypto.create_key_pair
+    [{0_u16, 1_u16}, {1_u16, 0_u16}, {UInt16::MAX, 1_u16}, {1_u16, UInt16::MAX}].each do |admin, anchor|
+      expect_raises(Matter::ConfigurationError, /CAT version/) do
+        joint.bootstrap_anchor_fabric(0x1234_u64, 5_u64, 0xFFF1_u16, admin, anchor, crypto: crypto)
+      end
+      expect_raises(Matter::ConfigurationError, /CAT version/) do
+        bootstrap.issue_anchor_administrator_noc(9_u64, key.public_key, admin, anchor, crypto: crypto)
+      end
+    end
+  end
+
   it "accepts an explicitly provisioned IPK without retaining the caller's buffer" do
     ipk = "temporary ipk 01".to_slice.dup
     fabric = Matter::Controller::JointCommissioning.bootstrap_anchor_fabric(
