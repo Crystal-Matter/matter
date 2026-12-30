@@ -76,7 +76,7 @@ end
 private class JointSparseDescriptorIm < JointDescriptorIm
   def initialize(client : Matter::Controller::Client, @extra_endpoint : UInt16? = nil,
                  @missing_device_type : Bool = false, @missing_server_cluster : Bool = false,
-                 @wildcard_index : UInt8 = 2_u8, @concrete_index : UInt8 = 2_u8)
+                 @wildcard_index : UInt8 = 2_u8, @concrete_indices : Array(UInt8) = [2_u8])
     super(client)
   end
 
@@ -85,9 +85,11 @@ private class JointSparseDescriptorIm < JointDescriptorIm
                      fabric_filtered : Bool = true) : Matter::InteractionModel::ReportDataMessage
     if cluster_id == Matter::Cluster::JointFabricAdministrator::CLUSTER_ID
       path = Matter::InteractionModel::AttributePath.new(endpoint: endpoint_id, cluster: cluster_id, attribute: attribute_id)
-      data = Matter::InteractionModel::AttributeDataIB.new(path: path, data: TLV::Any.from_slice(@concrete_index.to_tlv))
-      return Matter::InteractionModel::ReportDataMessage.new(
-        attribute_reports: [Matter::InteractionModel::AttributeReportIB.new(attribute_data: data)])
+      reports = @concrete_indices.map do |index|
+        data = Matter::InteractionModel::AttributeDataIB.new(path: path, data: TLV::Any.from_slice(index.to_tlv))
+        Matter::InteractionModel::AttributeReportIB.new(attribute_data: data)
+      end
+      return Matter::InteractionModel::ReportDataMessage.new(attribute_reports: reports)
     end
     if endpoint_id == 1_u16 && cluster_id == Matter::Cluster::Descriptor::CLUSTER_ID
       value = if attribute_id == Matter::Cluster::Descriptor::ATTR_DEVICE_TYPE_LIST && @missing_device_type
@@ -405,7 +407,11 @@ describe Matter::Controller::JointCommissioning do
       encryption_key: Bytes.new(16), decryption_key: Bytes.new(16)
     )
     peer = Socket::IPAddress.new("127.0.0.1", 5540)
-    reserved = JointSparseDescriptorIm.new(client, wildcard_index: 255_u8, concrete_index: 255_u8)
+    conflicting = JointSparseDescriptorIm.new(client, concrete_indices: [2_u8, 3_u8])
+    expect_raises(Matter::ProtocolError, /multiple AdministratorFabricIndex reports/) do
+      Matter::Controller::JointCommissioning.discover_administrator_endpoint(conflicting, session, peer)
+    end
+    reserved = JointSparseDescriptorIm.new(client, wildcard_index: 255_u8, concrete_indices: [255_u8])
     expect_raises(Matter::AuthenticationError, /AdministratorFabricIndex is invalid/) do
       Matter::Controller::JointCommissioning.read_administrator_fabric_index(reserved, session, peer, 1_u16)
     end
