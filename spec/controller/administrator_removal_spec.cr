@@ -175,6 +175,30 @@ describe Matter::Controller::AdministratorRemoval::Workflow do
     end
   end
 
+  it "rejects a reserved CAT target before RemoveFabric and resumed RemoveAdmin" do
+    datastore = removal_datastore
+    outgoing = datastore.admin_list.find!(&.node_id.==(0x300_u64))
+    [RemovalStage::Ready, RemovalStage::FabricRemoved].each do |stage|
+      port = FakeAdministratorRemovalPort.new
+      journal = Matter::Controller::AdministratorRemoval::Journal.new(0x300_u64, stage,
+        administrator_cat_version: UInt16::MAX, prior_administrator_cat_version: 1_u16,
+        outgoing_admin_entry: outgoing.to_slice, remaining_admin_entries: removal_remaining_admin_entries(datastore))
+      saved = [] of RemovalStage
+      workflow = Matter::Controller::AdministratorRemoval::Workflow.new(datastore,
+        0x100_u64, [0x200_u64], port, -> { true }, -> { true },
+        ->(state : Matter::Controller::AdministratorRemoval::Journal) { saved << state.stage; nil }, journal)
+
+      if stage.ready?
+        expect_raises(Matter::ConfigurationError, /newer Administrator CAT/) { workflow.run }
+      else
+        expect_raises(Matter::CommissioningError, /Administrator CAT changed/) { workflow.run }
+      end
+      workflow.journal.stage.should eq(stage)
+      saved.should be_empty
+      port.events.should be_empty
+    end
+  end
+
   it "rejects duplicate outgoing entries before RemoveFabric and before resumed RemoveAdmin" do
     datastore = removal_datastore
     outgoing = datastore.admin_list.find!(&.node_id.==(0x300_u64))
