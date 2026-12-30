@@ -382,9 +382,9 @@ describe Matter::Controller::JointCommissioning do
       Matter::Controller::JointCommissioning.read_administrator_fabric_index(reserved, session, peer, 1_u16)
     end
     [reserved, JointSparseDescriptorIm.new(client, wildcard_index: 3_u8),
-     JointSparseDescriptorIm.new(client, wildcard_index: 3_u8, extra_endpoint: 1_u16)].each do |im|
+     JointSparseDescriptorIm.new(client, wildcard_index: 3_u8, extra_endpoint: 1_u16)].each do |candidate|
       expect_raises(Matter::AuthenticationError, /no Joint Fabric Administrator endpoint/) do
-        Matter::Controller::JointCommissioning.discover_administrator_endpoint(im, session, peer)
+        Matter::Controller::JointCommissioning.discover_administrator_endpoint(candidate, session, peer)
       end
     end
   ensure
