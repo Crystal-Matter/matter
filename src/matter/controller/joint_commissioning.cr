@@ -1035,7 +1035,11 @@ module Matter
           cluster_id: Cluster::JointFabricAdministrator::CLUSTER_ID,
           attribute_id: Cluster::JointFabricAdministrator::ATTR_ADMINISTRATOR_FABRIC_INDEX,
           fabric_filtered: false)
-        data = report.attribute_reports.try(&.find(&.attribute_data)).try(&.attribute_data).try(&.data)
+        reports = report.attribute_reports
+        if reports && reports.size > 1
+          raise Matter::ProtocolError.new("Received multiple AdministratorFabricIndex reports for one endpoint")
+        end
+        data = reports.try(&.first?).try(&.attribute_data).try(&.data)
         raise Matter::ProtocolError.new("AdministratorFabricIndex read omitted data") unless data
         return if data.header.element_type.null?
         index = UInt8.from_tlv(data.to_slice)
