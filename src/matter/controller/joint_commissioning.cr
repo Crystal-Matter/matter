@@ -254,7 +254,7 @@ module Matter
           @anchor_finalize : AnchorFinalize? = nil,
         )
           @pending = initial_pending
-          if @administrator_fabric_index == DataType::NO_FABRIC || @administrator_cat_version == 0_u16 ||
+          if !(Fabric::MIN_FABRIC_INDEX <= @administrator_fabric_index <= Fabric::MAX_FABRIC_INDEX) || @administrator_cat_version == 0_u16 ||
              @anchor_cat_version == 0_u16 || @icac_id == UNSPECIFIED_ICAC_ID
             raise Matter::ConfigurationError.new("Invalid Joint Commissioning fabric index, CAT version or ICAC ID")
           end
@@ -999,25 +999,25 @@ module Matter
           cluster: Cluster::JointFabricAdministrator::CLUSTER_ID,
           attribute: Cluster::JointFabricAdministrator::ATTR_ADMINISTRATOR_FABRIC_INDEX)
         report = im.read(session: session, peer: peer, attribute_paths: [path], fabric_filtered: false)
-        endpoints = (report.attribute_reports || [] of InteractionModel::AttributeReportIB).compact_map do |entry|
+        candidates = (report.attribute_reports || [] of InteractionModel::AttributeReportIB).compact_map do |entry|
           data = entry.attribute_data
           next unless data && data.path.cluster == path.cluster && data.path.attribute == path.attribute
           next if data.data.header.element_type.null?
           endpoint = data.path.endpoint
           next unless endpoint
           index = UInt8.from_tlv(data.data.to_slice)
-          endpoint if index != DataType::NO_FABRIC
+          {endpoint, index} if Fabric::MIN_FABRIC_INDEX <= index <= Fabric::MAX_FABRIC_INDEX
         end
-        endpoints.uniq!
-        if endpoints.size == 1
-          endpoint = endpoints.first
+        candidates.uniq!
+        if candidates.size == 1
+          endpoint, expected_index = candidates.first
           types = read_descriptor_list(Cluster::Descriptor::DeviceTypeStruct, im, session, peer,
             endpoint, Cluster::Descriptor::ATTR_DEVICE_TYPE_LIST)
           servers = read_descriptor_list(UInt32, im, session, peer,
             endpoint, Cluster::Descriptor::ATTR_SERVER_LIST)
           if types.any?(&.device_type.==(DeviceType::JOINT_FABRIC_ADMINISTRATOR)) &&
              servers.includes?(Cluster::JointFabricAdministrator::CLUSTER_ID)
-            return endpoint if optional_administrator_fabric_index(im, session, peer, endpoint)
+            return endpoint if optional_administrator_fabric_index(im, session, peer, endpoint) == expected_index
           end
         end
         raise Matter::AuthenticationError.new("Joining node has no Joint Fabric Administrator endpoint")
@@ -1039,7 +1039,7 @@ module Matter
         raise Matter::ProtocolError.new("AdministratorFabricIndex read omitted data") unless data
         return if data.header.element_type.null?
         index = UInt8.from_tlv(data.to_slice)
-        index unless index == DataType::NO_FABRIC
+        index if Fabric::MIN_FABRIC_INDEX <= index <= Fabric::MAX_FABRIC_INDEX
       end
 
       # The joining ecosystem's Datastore declares the versions to use for

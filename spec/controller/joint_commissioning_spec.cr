@@ -73,13 +73,20 @@ end
 # does not enumerate its Administrator endpoint to this fabric.
 private class JointSparseDescriptorIm < JointDescriptorIm
   def initialize(client : Matter::Controller::Client, @extra_endpoint : UInt16? = nil,
-                 @missing_device_type : Bool = false, @missing_server_cluster : Bool = false)
+                 @missing_device_type : Bool = false, @missing_server_cluster : Bool = false,
+                 @wildcard_index : UInt8 = 2_u8, @concrete_index : UInt8 = 2_u8)
     super(client)
   end
 
   def read_attribute(session : Matter::Session::SecureContext, peer : Socket::IPAddress,
                      endpoint_id : UInt16, cluster_id : UInt32, attribute_id : UInt32,
                      fabric_filtered : Bool = true) : Matter::InteractionModel::ReportDataMessage
+    if cluster_id == Matter::Cluster::JointFabricAdministrator::CLUSTER_ID
+      path = Matter::InteractionModel::AttributePath.new(endpoint: endpoint_id, cluster: cluster_id, attribute: attribute_id)
+      data = Matter::InteractionModel::AttributeDataIB.new(path: path, data: TLV::Any.from_slice(@concrete_index.to_tlv))
+      return Matter::InteractionModel::ReportDataMessage.new(
+        attribute_reports: [Matter::InteractionModel::AttributeReportIB.new(attribute_data: data)])
+    end
     if endpoint_id == 1_u16 && cluster_id == Matter::Cluster::Descriptor::CLUSTER_ID
       value = if attribute_id == Matter::Cluster::Descriptor::ATTR_DEVICE_TYPE_LIST && @missing_device_type
                 [Matter::Cluster::Descriptor::DeviceTypeStruct.new(Matter::DeviceType::ROOT_NODE, 1_u16)].to_tlv
@@ -112,7 +119,7 @@ private class JointSparseDescriptorIm < JointDescriptorIm
     if path && path.endpoint.nil? && path.cluster == Matter::Cluster::JointFabricAdministrator::CLUSTER_ID &&
        path.attribute == Matter::Cluster::JointFabricAdministrator::ATTR_ADMINISTRATOR_FABRIC_INDEX
       concrete = Matter::InteractionModel::AttributePath.new(endpoint: 1_u16, cluster: path.cluster, attribute: path.attribute)
-      data = Matter::InteractionModel::AttributeDataIB.new(path: concrete, data: TLV::Any.from_slice(2_u8.to_tlv))
+      data = Matter::InteractionModel::AttributeDataIB.new(path: concrete, data: TLV::Any.from_slice(@wildcard_index.to_tlv))
       reports = [Matter::InteractionModel::AttributeReportIB.new(attribute_data: data)]
       if endpoint = @extra_endpoint
         extra_path = Matter::InteractionModel::AttributePath.new(endpoint: endpoint, cluster: path.cluster, attribute: path.attribute)
@@ -360,6 +367,28 @@ describe Matter::Controller::JointCommissioning do
     peer = Socket::IPAddress.new("127.0.0.1", 5540)
     Matter::Controller::JointCommissioning.discover_administrator_endpoint(im, session, peer).should eq(1_u16)
     client.close
+  end
+
+  it "rejects reserved or inconsistent Administrator fabric indices" do
+    client = Matter::Controller::Client.new
+    session = Matter::Session::SecureContext.new(
+      session_id: 1_u16, peer_session_id: 2_u16,
+      session_type: Matter::Session::SessionType::Unicast,
+      encryption_key: Bytes.new(16), decryption_key: Bytes.new(16)
+    )
+    peer = Socket::IPAddress.new("127.0.0.1", 5540)
+    reserved = JointSparseDescriptorIm.new(client, wildcard_index: 255_u8, concrete_index: 255_u8)
+    expect_raises(Matter::AuthenticationError, /AdministratorFabricIndex is invalid/) do
+      Matter::Controller::JointCommissioning.read_administrator_fabric_index(reserved, session, peer, 1_u16)
+    end
+    [reserved, JointSparseDescriptorIm.new(client, wildcard_index: 3_u8),
+     JointSparseDescriptorIm.new(client, wildcard_index: 3_u8, extra_endpoint: 1_u16)].each do |candidate|
+      expect_raises(Matter::AuthenticationError, /no Joint Fabric Administrator endpoint/) do
+        Matter::Controller::JointCommissioning.discover_administrator_endpoint(candidate, session, peer)
+      end
+    end
+  ensure
+    client.try(&.close)
   end
 
   it "rejects a wildcard Administrator endpoint without the JFA device type" do
