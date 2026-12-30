@@ -27,6 +27,8 @@ module Matter
       UNSPECIFIED_ICAC_ID      = 0_u64
       BOOTSTRAP_SERIAL_BYTES   =     8
 
+      CAT_VERSIONS = Cluster::JointFabricDatastore::FIRST_GROUP_CAT_VERSION...Cluster::JointFabricDatastore::RESERVED_GROUP_CAT_VERSION
+
       def cat_subject(identity : UInt16, version : UInt16) : UInt64
         DataType::NodeId.from_case_authenticated_tag(
           DataType::CaseAuthenticatedTag.create(identity, version)).id
@@ -72,9 +74,12 @@ module Matter
         end
 
         def issue_anchor_administrator_noc(node_id : UInt64, public_key : Bytes,
-                                           administrator_cat_version : UInt16 = 1_u16,
-                                           anchor_cat_version : UInt16 = 1_u16,
+                                           administrator_cat_version : UInt16 = Cluster::JointFabricDatastore::FIRST_GROUP_CAT_VERSION,
+                                           anchor_cat_version : UInt16 = Cluster::JointFabricDatastore::FIRST_GROUP_CAT_VERSION,
                                            crypto : Crypto::CryptoBase = Crypto::StandardCrypto.new) : Bytes
+          unless CAT_VERSIONS.includes?(administrator_cat_version) && CAT_VERSIONS.includes?(anchor_cat_version)
+            raise Matter::ConfigurationError.new("Invalid Anchor Administrator CAT version")
+          end
           issue_noc(node_id, public_key,
             [DataType::CaseAuthenticatedTag.create(Cluster::JointFabricDatastore::ADMINISTRATOR_CAT,
               administrator_cat_version).value,
@@ -85,12 +90,12 @@ module Matter
 
       def bootstrap_anchor_fabric(fabric_id : UInt64, controller_node_id : UInt64,
                                   vendor_id : UInt16,
-                                  administrator_cat_version : UInt16 = 1_u16,
-                                  anchor_cat_version : UInt16 = 1_u16,
+                                  administrator_cat_version : UInt16 = Cluster::JointFabricDatastore::FIRST_GROUP_CAT_VERSION,
+                                  anchor_cat_version : UInt16 = Cluster::JointFabricDatastore::FIRST_GROUP_CAT_VERSION,
                                   crypto : Crypto::CryptoBase = Crypto::StandardCrypto.new,
                                   ipk_value : Bytes? = nil) : AnchorBootstrap
         if fabric_id == Fabric::RESERVED_FABRIC_ID || !DataType::NodeId.valid_joint_fabric?(controller_node_id) ||
-           administrator_cat_version == 0_u16 || anchor_cat_version == 0_u16
+           !CAT_VERSIONS.includes?(administrator_cat_version) || !CAT_VERSIONS.includes?(anchor_cat_version)
           raise Matter::ConfigurationError.new("Invalid Anchor fabric identity or CAT version")
         end
         if ipk_value && ipk_value.size != Fabric::IPK_SIZE
@@ -254,8 +259,8 @@ module Matter
           @anchor_finalize : AnchorFinalize? = nil,
         )
           @pending = initial_pending
-          if !(Fabric::MIN_FABRIC_INDEX <= @administrator_fabric_index <= Fabric::MAX_FABRIC_INDEX) || @administrator_cat_version == 0_u16 ||
-             @anchor_cat_version == 0_u16 || @icac_id == UNSPECIFIED_ICAC_ID
+          if !(Fabric::MIN_FABRIC_INDEX <= @administrator_fabric_index <= Fabric::MAX_FABRIC_INDEX) || @icac_id == UNSPECIFIED_ICAC_ID ||
+             !CAT_VERSIONS.includes?(@administrator_cat_version) || !CAT_VERSIONS.includes?(@anchor_cat_version)
             raise Matter::ConfigurationError.new("Invalid Joint Commissioning fabric index, CAT version or ICAC ID")
           end
         end
@@ -962,7 +967,7 @@ module Matter
       # Datastore's current CAT version. A stale version has been revoked even
       # though it still has the reserved Administrator CAT identifier.
       def require_administrator_cat!(noc : Bytes, version : UInt16) : Nil
-        if version == 0_u16
+        unless CAT_VERSIONS.includes?(version)
           raise Matter::AuthenticationError.new("Joining Administrator NOC lacks the current Administrator CAT")
         end
         subject = cat_subject(Cluster::JointFabricDatastore::ADMINISTRATOR_CAT, version)
@@ -1068,7 +1073,7 @@ module Matter
           raise Matter::AuthenticationError.new("Joining Datastore lacks a unique Joint Fabric CAT entry")
         end
         version = matches.first.group_cat_version
-        unless version && Cluster::JointFabricDatastore::FIRST_GROUP_CAT_VERSION <= version < Cluster::JointFabricDatastore::RESERVED_GROUP_CAT_VERSION
+        unless version && CAT_VERSIONS.includes?(version)
           raise Matter::AuthenticationError.new("Joining Datastore has an invalid Joint Fabric CAT version")
         end
         version
