@@ -410,8 +410,8 @@ module Matter
                        @existing_fabric_index : UInt8? = nil,
                        @case_opener : CaseOpener? = nil,
                        @crypto : Crypto::CryptoBase = Crypto::StandardCrypto.new)
-          if @target_node_id == DataType::NodeId::UNSPECIFIED || @administrator_cat_version == 0_u16 ||
-             @anchor_cat_version == 0_u16
+          if @target_node_id == DataType::NodeId::UNSPECIFIED || !JointCommissioning::CAT_VERSIONS.includes?(@administrator_cat_version) ||
+             !JointCommissioning::CAT_VERSIONS.includes?(@anchor_cat_version)
             raise Matter::ConfigurationError.new("Invalid Anchor transfer Administrator identity or CAT version")
           end
           if @existing_fabric
@@ -885,6 +885,11 @@ module Matter
                        @candidate_old_node_id : UInt64? = nil,
                        @candidate_administrator : Datastore::DatastoreAdministratorInformationEntryStruct? = nil)
           raise Matter::ConfigurationError.new("Candidate Node ID must be nonzero") if @candidate_node_id == DataType::NodeId::UNSPECIFIED
+          {@administrator_cat_version, @anchor_cat_version}.each do |version|
+            if version && !JointCommissioning::CAT_VERSIONS.includes?(version)
+              raise Matter::ConfigurationError.new("Invalid Anchor transfer CAT version override")
+            end
+          end
         end
 
         def copy_datastore! : Nil

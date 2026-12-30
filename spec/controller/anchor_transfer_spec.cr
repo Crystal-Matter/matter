@@ -1913,6 +1913,32 @@ describe Matter::Controller::AnchorTransfer::AdministratorRotation do
     client.try(&.close)
   end
 
+  it "rejects reserved CAT versions before credential rotation or Datastore migration" do
+    bootstrap = Matter::Controller::JointCommissioning.bootstrap_anchor_fabric(
+      0x1234_u64, 0x200_u64, 0xFFF2_u16)
+    im = FakeRotationImClient.new
+    client = Matter::Controller::Client.new
+    session = authenticated_follow_up_session
+    peer = Socket::IPAddress.new("127.0.0.1", 5540)
+    candidate = FakeCredentialTransition.new("candidate", [] of String, 0x200_u64)
+    others = [] of Matter::Controller::AnchorTransfer::CredentialTransition
+    [{0_u16, 1_u16}, {1_u16, 0_u16}, {UInt16::MAX, 1_u16}, {1_u16, UInt16::MAX}].each do |admin, anchor|
+      expect_raises(Matter::ConfigurationError, /CAT version/) do
+        Matter::Controller::AnchorTransfer::AdministratorRotation.new(
+          client, im, session, peer, 0x300_u64, bootstrap, admin, anchor)
+      end
+      expect_raises(Matter::ConfigurationError, /CAT version/) do
+        Matter::Controller::AnchorTransfer::RotationMigration.new(
+          im, session, peer, 1_u16, committed_anchor_store, 0x200_u64, bootstrap,
+          others, candidate, -> { nil }, -> { nil }, administrator_cat_version: admin, anchor_cat_version: anchor)
+      end
+    end
+    im.commands.should be_empty
+  ensure
+    im.try(&.close)
+    client.try(&.close)
+  end
+
   it "updates the candidate's existing Anchor fabric without adding its root again" do
     bootstrap = Matter::Controller::JointCommissioning.bootstrap_anchor_fabric(
       0x1234_u64, 0x200_u64, 0xFFF2_u16)
