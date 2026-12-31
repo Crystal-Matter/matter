@@ -13,6 +13,7 @@ module Matter
 
       getter active_session_id : UInt64?
       getter active_datastore : Datastore?
+      @active_fabric_index : UInt8?
       @window_endpoint_id : UInt16?
       @installed = false
 
@@ -62,31 +63,40 @@ module Matter
           Log.warn { "Joint Fabric AddNOC guard has no endpoint for the open joint window" }
           return
         end
-        candidates = @administrators.call.compact_map do |administrator|
-          next unless administrator.endpoint_id.number == window_endpoint_id
-          next unless administrator.administrator_fabric_index == window_fabric_index
-          next unless ready_for?(administrator)
-          @datastore_at.call(administrator.endpoint_id.number)
+        store = bound_datastore(window_endpoint_id, window_fabric_index)
+        @active_datastore = store if store && JointFabricAddNocPolicy.current_versions(store)
+        @active_fabric_index = window_fabric_index
+        unless @active_datastore
+          Log.warn { "Joint Fabric AddNOC guard could not bind endpoint #{window_endpoint_id} to fabric #{window_fabric_index}" }
         end
-        unless candidates.size == 1
-          Log.warn do
-            "Joint Fabric AddNOC guard could not bind the window endpoint #{window_endpoint_id} " \
-            "to fabric #{window_fabric_index} (ready Datastores=#{candidates.size})"
-          end
-          return
-        end
-        @active_datastore = candidates.first
+      end
+
+      private def bound_datastore(endpoint : UInt16, fabric_index : UInt8) : Datastore?
+        return unless @installed
+        admins = @administrators.call.select(&.endpoint_id.number.==(endpoint))
+        return unless admins.size == 1 && admins.first.administrator_fabric_index == fabric_index
+        datastore = @datastore_at.call(endpoint)
+        return unless datastore && datastore.endpoint_id.number == endpoint &&
+                      datastore.joint_fabric_index == fabric_index && datastore.access_mode.active?
+        datastore
       end
 
       def reset : Nil
         @active_session_id = nil
         @active_datastore = nil
+        @active_fabric_index = nil
         @window_endpoint_id = nil
       end
 
       private def validate(noc : Bytes, case_admin_subject : UInt64, session_id : UInt64) : NocOutcome?
         return unless @active_session_id == session_id
-        JointFabricAddNocPolicy.validate(noc, case_admin_subject, @active_datastore)
+        store = @active_datastore
+        index = @active_fabric_index
+        current = bound_datastore(store.endpoint_id.number, index) if store && index
+        unless store && current && store.same?(current)
+          return NocOutcome.new(NocStatus::InvalidNoc, debug_text: "Joint Fabric Datastore binding is unavailable")
+        end
+        JointFabricAddNocPolicy.validate(noc, case_admin_subject, store)
       end
     end
   end

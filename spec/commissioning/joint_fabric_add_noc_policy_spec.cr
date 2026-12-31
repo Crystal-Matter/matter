@@ -144,6 +144,43 @@ describe Matter::Commissioning::JointFabricAddNocGuard do
       .should eq(Matter::Commissioning::NocStatus::Ok)
   end
 
+  it "rechecks the original active Datastore and fabric before accepting matching CATs" do
+    admin = Matter::Cluster::JointFabricAdministrator.new(Matter::DataType::EndpointNumber.new(1_u16))
+    admin.administrator_fabric_index = 2_u8
+    store = jcm_datastore
+    store.joint_fabric_index = 2_u8
+    store.access_mode = Matter::Cluster::JointFabricDatastore::AccessMode::Active
+    current = store
+    service, key = jcm_add_noc_service(store, nil)
+    guard = Matter::Commissioning::JointFabricAddNocGuard.new(service,
+      -> { [admin] }, ->(endpoint : UInt16) { current if endpoint == 1_u16 })
+    guard.install!
+    guard.note_window_opened(admin)
+    guard.observe_failsafe_arm(42_u64, 2_u8, joint_window: true, case_session: false)
+    noc = jcm_noc(key, Matter::DataType::CaseAuthenticatedTag.create(
+      Matter::Cluster::JointFabricDatastore::ADMINISTRATOR_CAT, 2_u16).value)
+    subject = jcm_subject(Matter::Cluster::JointFabricDatastore::ANCHOR_CAT, 3_u16)
+    submit = -> { service.add_noc(noc, nil, Bytes.new(16), subject, 0xFFF1_u16, 42_u64).status }
+
+    store.access_mode = Matter::Cluster::JointFabricDatastore::AccessMode::Frozen
+    submit.call.should eq(Matter::Commissioning::NocStatus::InvalidNoc)
+    store.access_mode = Matter::Cluster::JointFabricDatastore::AccessMode::Active
+    admin.administrator_fabric_index = 3_u8
+    store.joint_fabric_index = 3_u8
+    submit.call.should eq(Matter::Commissioning::NocStatus::InvalidNoc)
+    admin.administrator_fabric_index = 2_u8
+    store.joint_fabric_index = 2_u8
+    current = jcm_datastore
+    current.joint_fabric_index = 2_u8
+    current.access_mode = Matter::Cluster::JointFabricDatastore::AccessMode::Active
+    submit.call.should eq(Matter::Commissioning::NocStatus::InvalidNoc)
+    service.fabric_table.size.should eq(0)
+    service.pending.noc_added_or_updated?.should be_false
+
+    current = store
+    submit.call.should eq(Matter::Commissioning::NocStatus::Ok)
+  end
+
   it "fails closed for an unpaired or ambiguous JFA endpoint" do
     admin = Matter::Cluster::JointFabricAdministrator.new(Matter::DataType::EndpointNumber.new(1_u16))
     admin.administrator_fabric_index = 1_u8
