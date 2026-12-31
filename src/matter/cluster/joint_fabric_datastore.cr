@@ -1805,6 +1805,16 @@ module Matter
 
       private def validate_endpoint_group_id_list!(entries : Array(DatastoreEndpointGroupIDEntryStruct)) : Nil
         raise Matter::ConfigurationError.new("EndpointGroupIDList must have at most #{MAX_NODE_ENTRIES} entries") if entries.size > MAX_NODE_ENTRIES
+
+        memberships = Set(Tuple(UInt64, UInt16, UInt16)).new
+        entries.each do |entry|
+          if entry.group_id == RESERVED_GROUP_ID
+            raise Matter::ConfigurationError.new("EndpointGroupIDList GroupID must not be reserved")
+          end
+          unless memberships.add?({entry.node_id, entry.endpoint_id, entry.group_id})
+            raise Matter::ConfigurationError.new("EndpointGroupIDList contains a duplicate membership")
+          end
+        end
       end
 
       private def validate_endpoint_binding_list!(entries : Array(DatastoreEndpointBindingEntryStruct)) : Nil

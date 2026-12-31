@@ -929,6 +929,45 @@ describe Matter::Controller::AnchorTransfer::Workflow do
     im.try(&.close)
   end
 
+  it "rejects reserved or conflicting group memberships before host assignment and Anchor import" do
+    source = committed_anchor_store
+    source.begin_anchor_transfer.should be_true
+    im = FakeAnchorReadImClient.new(source)
+    session = authenticated_follow_up_session
+    candidate = committed_anchor_store
+    committed = TransferDatastore::DatastoreStatusEntryStruct.new(
+      TransferDatastore::DatastoreStateEnum::Committed, 1_u32, TransferDatastore::NO_FAILURE_CODE)
+    deleting = TransferDatastore::DatastoreStatusEntryStruct.new(
+      TransferDatastore::DatastoreStateEnum::DeletePending, 2_u32, TransferDatastore::NO_FAILURE_CODE)
+    entry = TransferDatastore::DatastoreEndpointGroupIDEntryStruct
+    membership = entry.new(1_u64, 1_u16, 1_u16, committed)
+    candidate.endpoint_group_id_list = [
+      membership,
+      entry.new(2_u64, 1_u16, 1_u16, committed),
+      entry.new(1_u64, 2_u16, 1_u16, committed),
+      entry.new(1_u64, 1_u16, 2_u16, committed),
+    ]
+    before = candidate.save_state
+    version = candidate.data_version
+    [
+      [entry.new(1_u64, 1_u16, 0_u16, committed)],
+      [membership, entry.new(1_u64, 1_u16, 1_u16, deleting)],
+    ].each do |memberships|
+      expect_raises(Matter::ConfigurationError, /EndpointGroupIDList/) do
+        candidate.endpoint_group_id_list = memberships
+      end
+      im.remote_endpoint_group_id_list = memberships
+      expect_raises(Matter::ConfigurationError, /EndpointGroupIDList/) do
+        Matter::Controller::AnchorTransfer::Snapshot.read_remote(im, session,
+          Socket::IPAddress.new("127.0.0.1", 5540), 1_u16)
+      end
+      candidate.save_state.should eq(before)
+      candidate.data_version.should eq(version)
+    end
+  ensure
+    im.try(&.close)
+  end
+
   it "accepts the EndpointGroupIDList host boundary and rejects an oversized update without mutation" do
     store = committed_anchor_store
     status = TransferDatastore::DatastoreStatusEntryStruct.new(
