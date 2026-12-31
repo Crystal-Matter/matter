@@ -150,10 +150,11 @@ describe Matter::Commissioning::JointFabricAddNocGuard do
     store = jcm_datastore
     store.joint_fabric_index = 2_u8
     store.access_mode = Matter::Cluster::JointFabricDatastore::AccessMode::Active
+    administrators = [admin]
     current = store
     service, key = jcm_add_noc_service(store, nil)
     guard = Matter::Commissioning::JointFabricAddNocGuard.new(service,
-      -> { [admin] }, ->(endpoint : UInt16) { current if endpoint == 1_u16 })
+      -> { administrators }, ->(endpoint : UInt16) { current if endpoint == 1_u16 })
     guard.install!
     guard.note_window_opened(admin)
     guard.observe_failsafe_arm(42_u64, 2_u8, joint_window: true, case_session: false)
@@ -162,6 +163,11 @@ describe Matter::Commissioning::JointFabricAddNocGuard do
     subject = jcm_subject(Matter::Cluster::JointFabricDatastore::ANCHOR_CAT, 3_u16)
     submit = -> { service.add_noc(noc, nil, Bytes.new(16), subject, 0xFFF1_u16, 42_u64).status }
 
+    replacement = Matter::Cluster::JointFabricAdministrator.new(admin.endpoint_id)
+    replacement.administrator_fabric_index = 2_u8
+    administrators[0] = replacement
+    submit.call.should eq(Matter::Commissioning::NocStatus::InvalidNoc)
+    administrators[0] = admin
     store.access_mode = Matter::Cluster::JointFabricDatastore::AccessMode::Frozen
     submit.call.should eq(Matter::Commissioning::NocStatus::InvalidNoc)
     store.access_mode = Matter::Cluster::JointFabricDatastore::AccessMode::Active
@@ -179,6 +185,46 @@ describe Matter::Commissioning::JointFabricAddNocGuard do
 
     current = store
     submit.call.should eq(Matter::Commissioning::NocStatus::Ok)
+  end
+
+  it "keeps a joint window bound to its original Administrator and Datastore until arm" do
+    endpoint = Matter::DataType::EndpointNumber.new(1_u16)
+    admin = Matter::Cluster::JointFabricAdministrator.new(endpoint)
+    replacement = Matter::Cluster::JointFabricAdministrator.new(endpoint)
+    admin.administrator_fabric_index = 2_u8
+    replacement.administrator_fabric_index = 2_u8
+    administrators = [admin]
+    store = jcm_datastore
+    other = jcm_datastore
+    [store, other].each do |datastore|
+      datastore.joint_fabric_index = 2_u8
+      datastore.access_mode = Matter::Cluster::JointFabricDatastore::AccessMode::Active
+    end
+    current = store
+    service, _key = jcm_add_noc_service(store, nil)
+    guard = Matter::Commissioning::JointFabricAddNocGuard.new(service,
+      -> { administrators }, ->(number : UInt16) { current if number == 1_u16 })
+    guard.install!
+    guard.note_window_opened(admin)
+    guard.observe_failsafe_arm(41_u64, nil, joint_window: true, case_session: false)
+    guard.active_session_id.should eq(41_u64)
+    guard.active_datastore.should be_nil
+
+    guard.note_window_opened(admin)
+    current = other
+    guard.observe_failsafe_arm(42_u64, 2_u8, joint_window: true, case_session: false)
+    guard.active_session_id.should eq(42_u64)
+    guard.active_datastore.should be_nil
+
+    guard.note_window_opened(admin)
+    administrators[0] = replacement
+    guard.observe_failsafe_arm(43_u64, 2_u8, joint_window: true, case_session: false)
+    guard.active_datastore.should be_nil
+
+    guard.bind_administrators
+    guard.note_window_opened(replacement)
+    guard.observe_failsafe_arm(44_u64, 2_u8, joint_window: true, case_session: false)
+    guard.active_datastore.should be(other)
   end
 
   it "requires one live Administrator and a colocated Datastore before opening a joint window" do
