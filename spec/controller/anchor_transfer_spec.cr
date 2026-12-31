@@ -577,6 +577,40 @@ describe Matter::Controller::AnchorTransfer::Workflow do
     im.try(&.close)
   end
 
+  it "rejects reserved group IDs and ambiguous GroupList identities before Anchor import" do
+    source = committed_anchor_store
+    source.begin_anchor_transfer.should be_true
+    im = FakeAnchorReadImClient.new(source)
+    session = authenticated_follow_up_session
+    candidate = committed_anchor_store
+    group = ->(group_id : UInt64, cat : UInt16) {
+      TransferDatastore::DatastoreGroupInformationEntryStruct.new(
+        group_id, "Group", nil, cat, 1_u16, TransferDatastore::DatastoreAccessControlEntryPrivilegeEnum::Administer)
+    }
+    candidate.group_list = [group.call(1_u64, 1_u16), group.call(2_u64, 1_u16)]
+    before = candidate.save_state
+    version = candidate.data_version
+    admin = TransferDatastore::ADMINISTRATOR_CAT
+    anchor = TransferDatastore::ANCHOR_CAT
+    [
+      [group.call(0_u64, 1_u16)],
+      [group.call(1_u64, admin), group.call(1_u64, anchor)],
+      [group.call(1_u64, admin), group.call(2_u64, admin)],
+      [group.call(1_u64, anchor), group.call(2_u64, anchor)],
+    ].each do |groups|
+      expect_raises(Matter::ConfigurationError, /GroupList/) { candidate.group_list = groups }
+      im.remote_group_list = groups
+      expect_raises(Matter::ConfigurationError, /GroupList/) do
+        Matter::Controller::AnchorTransfer::Snapshot.read_remote(im, session,
+          Socket::IPAddress.new("127.0.0.1", 5540), 1_u16)
+      end
+      candidate.save_state.should eq(before)
+      candidate.data_version.should eq(version)
+    end
+  ensure
+    im.try(&.close)
+  end
+
   it "rejects an oversized remote GroupList before copying or persisting" do
     source = committed_anchor_store
     source.begin_anchor_transfer.should be_true
