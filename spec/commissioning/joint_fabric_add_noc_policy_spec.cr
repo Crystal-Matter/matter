@@ -181,6 +181,36 @@ describe Matter::Commissioning::JointFabricAddNocGuard do
     submit.call.should eq(Matter::Commissioning::NocStatus::Ok)
   end
 
+  it "requires one live Administrator and a colocated Datastore before opening a joint window" do
+    endpoint = Matter::DataType::EndpointNumber.new(1_u16)
+    admin = Matter::Cluster::JointFabricAdministrator.new(endpoint)
+    replacement = Matter::Cluster::JointFabricAdministrator.new(endpoint)
+    admin.administrator_fabric_index = 2_u8
+    replacement.administrator_fabric_index = 2_u8
+    administrators = [admin]
+    store = jcm_datastore
+    other = jcm_datastore(endpoint_id: 2_u16)
+    [store, other].each do |datastore|
+      datastore.joint_fabric_index = 2_u8
+      datastore.access_mode = Matter::Cluster::JointFabricDatastore::AccessMode::Active
+    end
+    current = store
+    service, _key = jcm_add_noc_service(store, nil)
+    guard = Matter::Commissioning::JointFabricAddNocGuard.new(service,
+      -> { administrators }, ->(number : UInt16) { current if number == 1_u16 })
+    guard.install!
+    admin.jcm_add_noc_guard_ready?.should be_true
+    current = other
+    admin.jcm_add_noc_guard_ready?.should be_false
+    current = store
+    administrators << replacement
+    admin.jcm_add_noc_guard_ready?.should be_false
+    administrators.shift
+    admin.jcm_add_noc_guard_ready?.should be_false
+    guard.bind_administrators
+    replacement.jcm_add_noc_guard_ready?.should be_true
+  end
+
   it "fails closed for an unpaired or ambiguous JFA endpoint" do
     admin = Matter::Cluster::JointFabricAdministrator.new(Matter::DataType::EndpointNumber.new(1_u16))
     admin.administrator_fabric_index = 1_u8

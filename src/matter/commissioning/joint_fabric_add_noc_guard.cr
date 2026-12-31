@@ -43,12 +43,10 @@ module Matter
       end
 
       def ready_for?(administrator : Admin) : Bool
-        return false unless @installed
         fabric_index = administrator.administrator_fabric_index
         return false unless fabric_index
-        datastore = @datastore_at.call(administrator.endpoint_id.number)
-        return false unless datastore && datastore.joint_fabric_index == fabric_index
-        return false unless datastore.access_mode.active?
+        datastore = bound_datastore(administrator.endpoint_id.number, fabric_index, administrator)
+        return false unless datastore
         !JointFabricAddNocPolicy.current_versions(datastore).nil?
       end
 
@@ -71,10 +69,11 @@ module Matter
         end
       end
 
-      private def bound_datastore(endpoint : UInt16, fabric_index : UInt8) : Datastore?
+      private def bound_datastore(endpoint : UInt16, fabric_index : UInt8, expected : Admin? = nil) : Datastore?
         return unless @installed
         admins = @administrators.call.select(&.endpoint_id.number.==(endpoint))
         return unless admins.size == 1 && admins.first.administrator_fabric_index == fabric_index
+        return if expected && !admins.first.same?(expected)
         datastore = @datastore_at.call(endpoint)
         return unless datastore && datastore.endpoint_id.number == endpoint &&
                       datastore.joint_fabric_index == fabric_index && datastore.access_mode.active?
