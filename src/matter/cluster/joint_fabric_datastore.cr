@@ -1770,8 +1770,8 @@ module Matter
         end
 
         entries.each do |entry|
-          unless valid_group_key_set_id?(entry.group_key_set_id) &&
-                 !privileged_group_with_key_set?(entry.group_permission, entry.group_key_set_id)
+          if !valid_group_key_set_id?(entry.group_key_set_id) ||
+             privileged_group_with_key_set?(entry.group_permission, entry.group_key_set_id)
             raise Matter::ConfigurationError.new("GroupList key set is invalid for this group or privilege")
           end
           cat = entry.group_cat
