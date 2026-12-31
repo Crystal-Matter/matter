@@ -1769,14 +1769,22 @@ module Matter
           raise Matter::ConfigurationError.new("GroupList FriendlyName must be at most #{MAX_FRIENDLY_NAME_BYTES} bytes")
         end
 
+        group_ids = Set(UInt64).new
+        reserved_roles = Set(UInt16).new
         entries.each do |entry|
+          if entry.group_id == RESERVED_GROUP_ID || !group_ids.add?(entry.group_id)
+            raise Matter::ConfigurationError.new("GroupList contains a reserved or duplicate GroupID")
+          end
           if !valid_group_key_set_id?(entry.group_key_set_id) ||
              privileged_group_with_key_set?(entry.group_permission, entry.group_key_set_id)
             raise Matter::ConfigurationError.new("GroupList key set is invalid for this group or privilege")
           end
           cat = entry.group_cat
           version = entry.group_cat_version
-          if reserved_cat?(cat)
+          if cat && reserved_cat?(cat)
+            unless reserved_roles.add?(cat)
+              raise Matter::ConfigurationError.new("GroupList contains a duplicate reserved CAT")
+            end
             raise Matter::ConfigurationError.new("GroupList CAT version is required for a reserved role") unless version
           elsif !valid_group_cat?(cat) || (cat.nil? && !version.nil?)
             raise Matter::ConfigurationError.new("GroupList CAT is invalid or missing")
