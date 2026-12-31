@@ -1768,6 +1768,19 @@ module Matter
         unless entries.all? { |entry| valid_name?(entry.friendly_name) }
           raise Matter::ConfigurationError.new("GroupList FriendlyName must be at most #{MAX_FRIENDLY_NAME_BYTES} bytes")
         end
+
+        entries.each do |entry|
+          cat = entry.group_cat
+          version = entry.group_cat_version
+          if reserved_cat?(cat)
+            raise Matter::ConfigurationError.new("GroupList CAT version is required for a reserved role") unless version
+          elsif !valid_group_cat?(cat) || (cat.nil? && !version.nil?)
+            raise Matter::ConfigurationError.new("GroupList CAT is invalid or missing")
+          end
+          unless valid_group_cat_version?(version)
+            raise Matter::ConfigurationError.new("GroupList CAT version is invalid")
+          end
+        end
       end
 
       private def validate_node_acl_list!(entries : Array(DatastoreACLEntryStruct)) : Nil

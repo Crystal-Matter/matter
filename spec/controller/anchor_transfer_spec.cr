@@ -537,6 +537,36 @@ describe Matter::Controller::AnchorTransfer::Workflow do
     im.try(&.close)
   end
 
+  it "rejects invalid GroupList CATs on host assignment and remote transfer before mutation" do
+    source = committed_anchor_store
+    source.begin_anchor_transfer.should be_true
+    candidate = committed_anchor_store
+    permission = TransferDatastore::DatastoreAccessControlEntryPrivilegeEnum::Administer
+    candidate.group_list = [TransferDatastore::DatastoreGroupInformationEntryStruct.new(
+      1_u64, "Anchor", nil, TransferDatastore::ANCHOR_CAT, 0xFFFE_u16, permission)]
+    before = candidate.save_state
+    version = candidate.data_version
+    im = FakeAnchorReadImClient.new(source)
+    session = Matter::Session::SecureContext.new(session_id: 1_u16, peer_session_id: 1_u16,
+      session_type: Matter::Session::SessionType::Unicast,
+      encryption_key: Bytes.new(16), decryption_key: Bytes.new(16))
+    [{nil, 1_u16}, {0_u16, nil}, {0xF000_u16, 1_u16}, {1_u16, 0_u16},
+     {TransferDatastore::ADMINISTRATOR_CAT, nil}, {TransferDatastore::ANCHOR_CAT, UInt16::MAX}].each do |cat, cat_version|
+      groups = [TransferDatastore::DatastoreGroupInformationEntryStruct.new(
+        1_u64, "Invalid", nil, cat, cat_version, permission)]
+      expect_raises(Matter::ConfigurationError, /GroupList CAT/) { candidate.group_list = groups }
+      im.remote_group_list = groups
+      expect_raises(Matter::ConfigurationError, /GroupList CAT/) do
+        Matter::Controller::AnchorTransfer::Snapshot.read_remote(im, session,
+          Socket::IPAddress.new("127.0.0.1", 5540), 1_u16)
+      end
+      candidate.save_state.should eq(before)
+      candidate.data_version.should eq(version)
+    end
+  ensure
+    im.try(&.close)
+  end
+
   it "rejects an oversized remote GroupList before copying or persisting" do
     source = committed_anchor_store
     source.begin_anchor_transfer.should be_true
