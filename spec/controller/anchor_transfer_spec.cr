@@ -829,6 +829,38 @@ describe Matter::Controller::AnchorTransfer::Workflow do
     im.try(&.close)
   end
 
+  it "rejects reserved and duplicate node key sets before reconciliation or Anchor import" do
+    source = committed_anchor_store
+    source.begin_anchor_transfer.should be_true
+    im = FakeAnchorReadImClient.new(source)
+    session = authenticated_follow_up_session
+    store = committed_anchor_store
+    store.add_pending_node(TransferDatastore::AddPendingNodeRequest.new(42_u64, "Node")).success?.should be_true
+    store.reconcile_node_key_sets(42_u64, [0_u16, 1_u16, 1_u16]).success?.should be_true
+    store.node_key_set_list.map(&.group_key_set_id).should eq([0_u16, 1_u16])
+    before = store.save_state
+    version = store.data_version
+    store.reconcile_node_key_sets(42_u64, [UInt16::MAX]).status.should eq(Matter::InteractionModel::StatusCode::ConstraintError)
+    pending = TransferDatastore::DatastoreStatusEntryStruct.new(
+      TransferDatastore::DatastoreStateEnum::Pending, 2_u32, TransferDatastore::NO_FAILURE_CODE)
+    entry = TransferDatastore::DatastoreNodeKeySetEntryStruct
+    [
+      [entry.new(42_u64, UInt16::MAX, pending)],
+      [store.node_key_set_list.first, entry.new(42_u64, 0_u16, pending)],
+    ].each do |entries|
+      expect_raises(Matter::ConfigurationError, /NodeKeySetList/) { store.node_key_set_list = entries }
+      im.remote_node_key_set_list = entries
+      expect_raises(Matter::ConfigurationError, /NodeKeySetList/) do
+        Matter::Controller::AnchorTransfer::Snapshot.read_remote(im, session,
+          Socket::IPAddress.new("127.0.0.1", 5540), 1_u16)
+      end
+      store.save_state.should eq(before)
+      store.data_version.should eq(version)
+    end
+  ensure
+    im.try(&.close)
+  end
+
   it "accepts the NodeKeySetList host boundary and rejects an oversized update without mutation" do
     store = committed_anchor_store
     status = TransferDatastore::DatastoreStatusEntryStruct.new(
