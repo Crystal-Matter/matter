@@ -996,7 +996,7 @@ describe Matter::Controller::AnchorTransfer::Workflow do
     candidate = committed_anchor_store
     before = candidate.save_state
     im = FakeAnchorReadImClient.new(source)
-    binding = TransferDatastore::DatastoreBindingTargetStruct.new(1_u64)
+    binding = TransferDatastore::DatastoreBindingTargetStruct.new(1_u64, endpoint: 1_u16)
     status = TransferDatastore::DatastoreStatusEntryStruct.new(
       TransferDatastore::DatastoreStateEnum::Committed, 1_u32, TransferDatastore::NO_FAILURE_CODE)
     im.remote_endpoint_binding_list = Array.new(TransferDatastore::MAX_NODE_ENTRIES + 1) do |index|
@@ -1018,7 +1018,7 @@ describe Matter::Controller::AnchorTransfer::Workflow do
 
   it "accepts the EndpointBindingList host boundary and rejects an oversized update without mutation" do
     store = committed_anchor_store
-    binding = TransferDatastore::DatastoreBindingTargetStruct.new(1_u64)
+    binding = TransferDatastore::DatastoreBindingTargetStruct.new(1_u64, endpoint: 1_u16)
     status = TransferDatastore::DatastoreStatusEntryStruct.new(
       TransferDatastore::DatastoreStateEnum::Committed, 1_u32, TransferDatastore::NO_FAILURE_CODE)
     valid = TransferDatastore::DatastoreEndpointBindingEntryStruct.new(1_u64, 1_u16, 1_u16, binding, status)
@@ -1037,6 +1037,39 @@ describe Matter::Controller::AnchorTransfer::Workflow do
     store.data_version.should eq(version)
     store.endpoint_binding_list = [] of TransferDatastore::DatastoreEndpointBindingEntryStruct
     store.endpoint_binding_list.should be_empty
+  end
+
+  it "rejects malformed binding targets on host assignment and remote Anchor import" do
+    source = committed_anchor_store
+    source.begin_anchor_transfer.should be_true
+    candidate = committed_anchor_store
+    before = candidate.save_state
+    version = candidate.data_version
+    im = FakeAnchorReadImClient.new(source)
+    session = authenticated_follow_up_session
+    status = TransferDatastore::DatastoreStatusEntryStruct.new(
+      TransferDatastore::DatastoreStateEnum::Committed, 1_u32, TransferDatastore::NO_FAILURE_CODE)
+    target = TransferDatastore::DatastoreBindingTargetStruct
+    [
+      target.new,
+      target.new(node: 2_u64),
+      target.new(node: 0_u64, endpoint: 1_u16),
+      target.new(node: 2_u64, group: 1_u16, endpoint: 1_u16),
+      target.new(group: 1_u16, endpoint: 1_u16),
+    ].each do |binding|
+      entries = [TransferDatastore::DatastoreEndpointBindingEntryStruct.new(
+        1_u64, 1_u16, 1_u16, binding, status)]
+      expect_raises(Matter::ConfigurationError, /EndpointBindingList/) { candidate.endpoint_binding_list = entries }
+      im.remote_endpoint_binding_list = entries
+      expect_raises(Matter::ConfigurationError, /EndpointBindingList/) do
+        Matter::Controller::AnchorTransfer::Snapshot.read_remote(im, session,
+          Socket::IPAddress.new("127.0.0.1", 5540), 1_u16)
+      end
+      candidate.save_state.should eq(before)
+      candidate.data_version.should eq(version)
+    end
+  ensure
+    im.try(&.close)
   end
 
   it "rejects a remote EndpointBindingList target with reserved Group ID before copying or persisting" do
@@ -1277,7 +1310,7 @@ describe Matter::Controller::AnchorTransfer::Workflow do
     source.endpoint_group_id_list = [TransferDatastore::DatastoreEndpointGroupIDEntryStruct.new(old_id, 1_u16, 1_u16, status)]
     source.node_endpoint_list = [TransferDatastore::DatastoreEndpointEntryStruct.new(1_u16, old_id, "endpoint")]
     source.endpoint_binding_list = [TransferDatastore::DatastoreEndpointBindingEntryStruct.new(
-      old_id, 1_u16, 1_u16, TransferDatastore::DatastoreBindingTargetStruct.new(old_id), status)]
+      old_id, 1_u16, 1_u16, TransferDatastore::DatastoreBindingTargetStruct.new(old_id, endpoint: 1_u16), status)]
     acl = TransferDatastore::DatastoreAccessControlEntryStruct.new(
       TransferDatastore::DatastoreAccessControlEntryPrivilegeEnum::Administer,
       TransferDatastore::DatastoreAccessControlEntryAuthModeEnum::CASE, [old_id], nil)

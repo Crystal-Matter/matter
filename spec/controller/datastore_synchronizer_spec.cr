@@ -1287,7 +1287,7 @@ describe Matter::Controller::DatastoreSynchronizer do
     store = Datastore.new(Matter::DataType::EndpointNumber.new(0_u16))
     committed = Datastore::DatastoreStatusEntryStruct.new(Datastore::DatastoreStateEnum::Committed, 0_u32, 0_u8)
     deleting = Datastore::DatastoreStatusEntryStruct.new(Datastore::DatastoreStateEnum::DeletePending, 0_u32, 0_u8)
-    target = Datastore::DatastoreBindingTargetStruct.new(node: 0x200_u64)
+    target = Datastore::DatastoreBindingTargetStruct.new(node: 0x200_u64, endpoint: 2_u16)
     store.node_list = [Datastore::DatastoreNodeInformationEntryStruct.new(0x100_u64, "Node", committed)]
     store.endpoint_binding_list = [
       Datastore::DatastoreEndpointBindingEntryStruct.new(0x100_u64, 1_u16, 7_u16, target, deleting),
@@ -1351,13 +1351,14 @@ describe Matter::Controller::DatastoreSynchronizer do
     pending = Matter::Cluster::JointFabricDatastore::DatastoreStatusEntryStruct.new(
       Matter::Cluster::JointFabricDatastore::DatastoreStateEnum::Pending, 0_u32, 0_u8
     )
-    target = Matter::Cluster::JointFabricDatastore::DatastoreBindingTargetStruct.new(node: 0x200_u64)
+    target = Matter::Cluster::JointFabricDatastore::DatastoreBindingTargetStruct.new(node: 0x200_u64, endpoint: 2_u16)
     store.endpoint_binding_list = [Matter::Cluster::JointFabricDatastore::DatastoreEndpointBindingEntryStruct.new(0x100_u64, 1_u16, 7_u16, target, pending)]
 
     Matter::Controller::DatastoreSynchronizer.new(im).sync_node(store, 0x100_u64, datastore_session, Socket::IPAddress.new("127.0.0.1", 5540))
     im.writes.size.should eq(1)
     im.writes.first[0].should eq(Matter::Cluster::Binding::CLUSTER_ID)
     bindings = Array(Matter::Cluster::Binding::Target).from_tlv(im.writes.first[2])
+    bindings.first.endpoint.should eq(2_u16)
     bindings.first.node.should eq(0x200_u64)
     store.endpoint_binding_list.first.status_entry.state.should eq(Matter::Cluster::JointFabricDatastore::DatastoreStateEnum::Committed)
   ensure
