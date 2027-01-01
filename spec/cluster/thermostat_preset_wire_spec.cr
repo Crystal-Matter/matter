@@ -3,8 +3,7 @@ require "../spec_helper"
 private alias PresetThermostat = Matter::Cluster::Thermostat
 private alias PresetCode = Matter::InteractionModel::StatusCode
 
-# Production Thermostat refuses PRES until the remaining conformance gate is
-# complete. This subclass exercises the already-declared wire paths in specs.
+# Allow fixtures that configure preset types after construction.
 private class WireReadyThermostat < PresetThermostat
   protected def preset_wire_ready? : Bool
     true
@@ -216,18 +215,20 @@ describe "Thermostat Presets wire preparation" do
   end
 
   it "enforces Manage privilege for AtomicRequest and Presets writes" do
-    cluster = build(WireReadyThermostat, feature_map: wire_preset_features)
-    cluster.configure_presets([PresetThermostat::PresetType.new(PresetThermostat::PresetScenario::Sleep, 1_u8)],
-      [] of PresetThermostat::Preset)
+    types = [PresetThermostat::PresetType.new(PresetThermostat::PresetScenario::Sleep, 1_u8)]
+    cluster = build(PresetThermostat, feature_map: wire_preset_features, preset_types: types)
     acl = build(Matter::Cluster::AccessControl, 0)
     clusters = {
       {0_u16, Matter::Cluster::AccessControl::CLUSTER_ID}        => acl.as(Matter::Cluster::Base),
       {cluster.endpoint_id.number, PresetThermostat::CLUSTER_ID} => cluster.as(Matter::Cluster::Base),
     }
-    privilege = Matter::Cluster::AccessControl::AccessControlEntryPrivilege::Operate
-    acl.acl << Matter::Cluster::AccessControl::AccessControlEntry.new(privilege,
-      Matter::Cluster::AccessControl::AccessControlEntryAuthMode::CASE,
-      [11_u64], nil, 1_u8)
+    grant = ->(privilege : Matter::Cluster::AccessControl::AccessControlEntryPrivilege) {
+      acl.acl.clear
+      acl.acl << Matter::Cluster::AccessControl::AccessControlEntry.new(privilege,
+        Matter::Cluster::AccessControl::AccessControlEntryAuthMode::CASE,
+        [11_u64], nil, 1_u8)
+    }
+    grant.call(Matter::Cluster::AccessControl::AccessControlEntryPrivilege::Operate)
     path = Matter::InteractionModel::CommandPath.new(cluster.endpoint_id.number,
       PresetThermostat::CLUSTER_ID, PresetThermostat::CMD_ATOMIC_REQUEST)
     request = PresetThermostat::AtomicRequest.new(PresetThermostat::AtomicRequestType::BeginWrite,
@@ -237,31 +238,24 @@ describe "Thermostat Presets wire preparation" do
       is_case_session: true, fabric_index: 1_u8, peer_subject_ids: [11_u64]).first
     denied.command_status.as(Matter::InteractionModel::CommandStatusIB).status.status.should eq(PresetCode::UnsupportedAccess.value)
 
-    acl.acl.clear
-    privilege = Matter::Cluster::AccessControl::AccessControlEntryPrivilege::Manage
-    acl.acl << Matter::Cluster::AccessControl::AccessControlEntry.new(privilege,
-      Matter::Cluster::AccessControl::AccessControlEntryAuthMode::CASE,
-      [11_u64], nil, 1_u8)
-    allowed = Matter::Protocol::IMHandler.invoke_commands([command], clusters,
-      is_case_session: true, fabric_index: 1_u8, peer_subject_ids: [11_u64]).first
-    allowed.command_data.should_not be_nil
+    # Keep the transaction open while switching privileges, regardless of runner load.
+    Timecop.freeze(Time.utc) do
+      grant.call(Matter::Cluster::AccessControl::AccessControlEntryPrivilege::Manage)
+      allowed = Matter::Protocol::IMHandler.invoke_commands([command], clusters,
+        is_case_session: true, fabric_index: 1_u8, peer_subject_ids: [11_u64]).first
+      fields = allowed.command_data.try(&.command_fields) || fail "expected BeginWrite response"
+      PresetThermostat::AtomicResponse.from_tlv(fields).status_code.should eq(PresetCode::Success)
 
-    write = wire_preset_data(cluster, [] of PresetThermostat::Preset)
-    acl.acl.clear
-    acl.acl << Matter::Cluster::AccessControl::AccessControlEntry.new(
-      Matter::Cluster::AccessControl::AccessControlEntryPrivilege::Operate,
-      Matter::Cluster::AccessControl::AccessControlEntryAuthMode::CASE,
-      [11_u64], nil, 1_u8)
-    denied_write = Matter::Protocol::IMHandler.write_attributes([write], clusters,
-      is_case_session: true, fabric_index: 1_u8, peer_subject_ids: [11_u64]).first
-    denied_write.status.status.should eq(PresetCode::UnsupportedAccess.value)
-    acl.acl.clear
-    acl.acl << Matter::Cluster::AccessControl::AccessControlEntry.new(privilege,
-      Matter::Cluster::AccessControl::AccessControlEntryAuthMode::CASE,
-      [11_u64], nil, 1_u8)
-    allowed_write = Matter::Protocol::IMHandler.write_attributes([write], clusters,
-      is_case_session: true, fabric_index: 1_u8, peer_subject_ids: [11_u64]).first
-    allowed_write.status.status.should eq(PresetCode::Success.value)
+      write = wire_preset_data(cluster, [] of PresetThermostat::Preset)
+      grant.call(Matter::Cluster::AccessControl::AccessControlEntryPrivilege::Operate)
+      denied_write = Matter::Protocol::IMHandler.write_attributes([write], clusters,
+        is_case_session: true, fabric_index: 1_u8, peer_subject_ids: [11_u64]).first
+      denied_write.status.status.should eq(PresetCode::UnsupportedAccess.value)
+      grant.call(Matter::Cluster::AccessControl::AccessControlEntryPrivilege::Manage)
+      allowed_write = Matter::Protocol::IMHandler.write_attributes([write], clusters,
+        is_case_session: true, fabric_index: 1_u8, peer_subject_ids: [11_u64]).first
+      allowed_write.status.status.should eq(PresetCode::Success.value)
+    end
   end
 
   it "stages a replacement and appends against the pending list, with peer-private reads and one commit" do
