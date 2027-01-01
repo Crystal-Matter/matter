@@ -1205,16 +1205,55 @@ describe Matter::Controller::AnchorTransfer::Workflow do
     im.try(&.close)
   end
 
+  it "rejects duplicate key set IDs and unusable epochs before importing Anchor keys" do
+    source = committed_anchor_store
+    source.begin_anchor_transfer.should be_true
+    im = FakeAnchorReadImClient.new(source)
+    session = authenticated_follow_up_session
+    store = committed_anchor_store
+    entry = TransferDatastore::DatastoreGroupKeySetStruct
+    policy = TransferDatastore::DatastoreGroupKeySecurityPolicyEnum::TrustFirst
+    key = Bytes.new(TransferDatastore::EPOCH_KEY_BYTES, 0xAA_u8)
+    ipk = TransferDatastore::IPK_KEY_SET_ID
+    placeholder = entry.new(ipk, policy, nil, nil, nil, nil, nil, nil)
+    active = entry.new(1_u16, policy, key, 1_u64, key, 2_u64, nil, nil)
+    store.group_key_set_list = [placeholder, active]
+    version = store.data_version
+    before = store.save_state
+    [
+      [placeholder, placeholder],
+      [active, active],
+      [entry.new(UInt16::MAX, policy, key, 1_u64, nil, nil, nil, nil)],
+      [entry.new(ipk, policy, nil, nil, key, 1_u64, nil, nil)],
+      [entry.new(1_u16, policy, key, 0_u64, nil, nil, nil, nil)],
+      [entry.new(1_u16, policy, key, 1_u64, nil, 2_u64, nil, nil)],
+      [entry.new(1_u16, policy, key, 1_u64, key, nil, nil, nil)],
+      [entry.new(1_u16, policy, key, 1_u64, nil, nil, key, 3_u64)],
+      [entry.new(1_u16, policy, key, 2_u64, key, 1_u64, nil, nil)],
+    ].each do |entries|
+      expect_raises(Matter::ConfigurationError, /GroupKeySetList/) { store.group_key_set_list = entries }
+      im.remote_group_key_set_list = entries
+      expect_raises(Matter::ConfigurationError, /GroupKeySetList/) do
+        Matter::Controller::AnchorTransfer::Snapshot.read_remote(im, session,
+          Socket::IPAddress.new("127.0.0.1", 5540), 1_u16)
+      end
+      store.data_version.should eq(version)
+      store.save_state.should eq(before)
+    end
+  ensure
+    im.try(&.close)
+  end
+
   it "accepts valid GroupKeySetList host updates and rejects malformed updates without mutation" do
     store = committed_anchor_store
     valid = TransferDatastore::DatastoreGroupKeySetStruct.new(1_u16,
       TransferDatastore::DatastoreGroupKeySecurityPolicyEnum::TrustFirst,
-      Bytes.new(TransferDatastore::EPOCH_KEY_BYTES, 0xAA_u8), 0_u64, nil, nil, nil, nil)
+      Bytes.new(TransferDatastore::EPOCH_KEY_BYTES, 0xAA_u8), 1_u64, nil, nil, nil, nil)
     store.group_key_set_list = [valid]
     store.group_key_set_list = Array.new(TransferDatastore::MAX_KEY_SETS) do |index|
       TransferDatastore::DatastoreGroupKeySetStruct.new(index.to_u16,
         TransferDatastore::DatastoreGroupKeySecurityPolicyEnum::TrustFirst,
-        Bytes.new(TransferDatastore::EPOCH_KEY_BYTES, 0xAA_u8), 0_u64, nil, nil, nil, nil)
+        Bytes.new(TransferDatastore::EPOCH_KEY_BYTES, 0xAA_u8), 1_u64, nil, nil, nil, nil)
     end
     store.group_key_set_list.size.should eq(TransferDatastore::MAX_KEY_SETS)
     before = store.save_state
@@ -1223,7 +1262,7 @@ describe Matter::Controller::AnchorTransfer::Workflow do
     [TransferDatastore::EPOCH_KEY_BYTES - 1, TransferDatastore::EPOCH_KEY_BYTES + 1].each do |size|
       invalid = TransferDatastore::DatastoreGroupKeySetStruct.new(1_u16,
         TransferDatastore::DatastoreGroupKeySecurityPolicyEnum::TrustFirst,
-        Bytes.new(size, 0xAA_u8), 0_u64, nil, nil, nil, nil)
+        Bytes.new(size, 0xAA_u8), 1_u64, nil, nil, nil, nil)
       expect_raises(Matter::ConfigurationError, /GroupKeySetList/) { store.group_key_set_list = [invalid] }
       store.save_state.should eq(before)
       store.data_version.should eq(version)
@@ -1295,7 +1334,7 @@ describe Matter::Controller::AnchorTransfer::Workflow do
     source.anchor_node_id = 0x100_u64
     source.group_key_set_list = [Matter::Cluster::JointFabricDatastore::DatastoreGroupKeySetStruct.new(
       1_u16, Matter::Cluster::JointFabricDatastore::DatastoreGroupKeySecurityPolicyEnum::TrustFirst,
-      Bytes.new(16, 1_u8), 0_u64, nil, nil, nil, nil)]
+      Bytes.new(16, 1_u8), 1_u64, nil, nil, nil, nil)]
     candidate = committed_anchor_store
 
     Matter::Controller::AnchorTransfer::Snapshot.copy!(source, candidate, 0x200_u64)
