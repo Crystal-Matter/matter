@@ -1797,6 +1797,11 @@ module Matter
 
       private def validate_node_acl_list!(entries : Array(DatastoreACLEntryStruct)) : Nil
         raise Matter::ConfigurationError.new("NodeACLList must have at most #{MAX_NODE_ENTRIES} entries") if entries.size > MAX_NODE_ENTRIES
+
+        ids = Set(Tuple(UInt64, UInt16)).new
+        unless entries.all? { |entry| ids.add?({entry.node_id, entry.list_id}) }
+          raise Matter::ConfigurationError.new("NodeACLList contains a duplicate ListID for the same node")
+        end
       end
 
       private def validate_node_key_set_list!(entries : Array(DatastoreNodeKeySetEntryStruct)) : Nil
@@ -1819,6 +1824,11 @@ module Matter
 
       private def validate_endpoint_binding_list!(entries : Array(DatastoreEndpointBindingEntryStruct)) : Nil
         raise Matter::ConfigurationError.new("EndpointBindingList must have at most #{MAX_NODE_ENTRIES} entries") if entries.size > MAX_NODE_ENTRIES
+
+        ids = Set(Tuple(UInt64, UInt16, UInt16)).new
+        unless entries.all? { |entry| ids.add?({entry.node_id, entry.endpoint_id, entry.list_id}) }
+          raise Matter::ConfigurationError.new("EndpointBindingList contains a duplicate ListID for the same endpoint")
+        end
 
         unless entries.all? { |entry| valid_binding_target?(entry.binding) }
           raise Matter::ConfigurationError.new("EndpointBindingList requires a valid Node and Endpoint or a non-reserved Group")
