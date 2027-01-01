@@ -1747,9 +1747,13 @@ module Matter
       private def validate_group_key_set_list!(entries : Array(DatastoreGroupKeySetStruct)) : Nil
         raise Matter::ConfigurationError.new("GroupKeySetList must have at most #{MAX_KEY_SETS} entries") if entries.size > MAX_KEY_SETS
 
+        ids = Set(UInt16).new
         entries.each do |entry|
-          unless {entry.epoch_key0, entry.epoch_key1, entry.epoch_key2}.all? { |key| key.nil? || key.size == EPOCH_KEY_BYTES }
-            raise Matter::ConfigurationError.new("GroupKeySetList epoch keys must be #{EPOCH_KEY_BYTES} bytes")
+          unless ids.add?(entry.group_key_set_id)
+            raise Matter::ConfigurationError.new("GroupKeySetList contains a duplicate key set ID")
+          end
+          unless valid_key_set?(entry, allow_ipk: true)
+            raise Matter::ConfigurationError.new("GroupKeySetList contains an invalid key set or epoch sequence")
           end
         end
       end
@@ -1863,6 +1867,7 @@ module Matter
         if entry.group_key_set_id != IPK_KEY_SET_ID
           return false unless entry.epoch_key0 && (first_time = entry.epoch_start_time0) && first_time > 0_u64
         end
+        return false if entry.epoch_key1 && entry.epoch_key0.nil?
         return false if entry.epoch_key2 && entry.epoch_key1.nil?
         present_times = times.to_a.compact
         present_times.each_with_index.all? { |time, index| index == 0 || present_times[index - 1] < time }
