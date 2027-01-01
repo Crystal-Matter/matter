@@ -851,6 +851,46 @@ describe Matter::Controller::AnchorTransfer::Workflow do
     store.node_key_set_list.should be_empty
   end
 
+  it "rejects ambiguous ACL and binding list IDs within their removal scopes" do
+    source = committed_anchor_store
+    source.begin_anchor_transfer.should be_true
+    im = FakeAnchorReadImClient.new(source)
+    session = authenticated_follow_up_session
+    read = -> { Matter::Controller::AnchorTransfer::Snapshot.read_remote(im, session, Socket::IPAddress.new("127.0.0.1", 5540), 1_u16) }
+    store = committed_anchor_store
+    status = TransferDatastore::DatastoreStatusEntryStruct.new(
+      TransferDatastore::DatastoreStateEnum::Committed, 1_u32, TransferDatastore::NO_FAILURE_CODE)
+    acl = TransferDatastore::DatastoreAccessControlEntryStruct.new(
+      TransferDatastore::DatastoreAccessControlEntryPrivilegeEnum::Operate,
+      TransferDatastore::DatastoreAccessControlEntryAuthModeEnum::CASE, nil, nil)
+    target = TransferDatastore::DatastoreBindingTargetStruct.new(group: 1_u16)
+    store.node_acl_list = [1_u64, 2_u64].map do |node|
+      TransferDatastore::DatastoreACLEntryStruct.new(node, 0_u16, acl, status)
+    end
+    store.endpoint_binding_list = [{1_u64, 1_u16}, {2_u64, 1_u16}, {1_u64, 2_u16}].map do |node, endpoint|
+      TransferDatastore::DatastoreEndpointBindingEntryStruct.new(node, endpoint, 0_u16, target, status)
+    end
+    before = store.save_state
+    version = store.data_version
+    acls = store.node_acl_list + [store.node_acl_list.first]
+    expect_raises(Matter::ConfigurationError, /NodeACLList.*duplicate/) { store.node_acl_list = acls }
+    im.remote_node_acl_list = acls
+    expect_raises(Matter::ConfigurationError, /NodeACLList.*duplicate/) { read.call }
+    im.remote_node_acl_list = nil
+
+    other = TransferDatastore::DatastoreBindingTargetStruct.new(group: 2_u16)
+    bindings = store.endpoint_binding_list + [
+      TransferDatastore::DatastoreEndpointBindingEntryStruct.new(1_u64, 1_u16, 0_u16, other, status),
+    ]
+    expect_raises(Matter::ConfigurationError, /EndpointBindingList.*duplicate/) { store.endpoint_binding_list = bindings }
+    im.remote_endpoint_binding_list = bindings
+    expect_raises(Matter::ConfigurationError, /EndpointBindingList.*duplicate/) { read.call }
+    store.save_state.should eq(before)
+    store.data_version.should eq(version)
+  ensure
+    im.try(&.close)
+  end
+
   it "rejects an oversized remote NodeACLList before copying or persisting" do
     source = committed_anchor_store
     source.begin_anchor_transfer.should be_true
