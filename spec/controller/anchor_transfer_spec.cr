@@ -779,6 +779,39 @@ describe Matter::Controller::AnchorTransfer::Workflow do
     im.try(&.close)
   end
 
+  it "keeps root and duplicate endpoints out of the Datastore during recording and transfer" do
+    source = committed_anchor_store
+    source.begin_anchor_transfer.should be_true
+    im = FakeAnchorReadImClient.new(source)
+    session = authenticated_follow_up_session
+    store = committed_anchor_store
+    store.add_pending_node(TransferDatastore::AddPendingNodeRequest.new(42_u64, "Node")).success?.should be_true
+    store.record_endpoint(42_u64, 1_u16, "Light").success?.should be_true
+    store.record_endpoint(42_u64, 1_u16, "Desk").success?.should be_true
+    store.node_endpoint_list.map(&.friendly_name).should eq(["Desk"])
+    entry = TransferDatastore::DatastoreEndpointEntryStruct
+    first = store.node_endpoint_list.first
+    store.node_endpoint_list = [first, entry.new(1_u16, 43_u64, "Other")]
+    before = store.save_state
+    version = store.data_version
+    store.record_endpoint(42_u64, 0_u16, "Root").status.should eq(Matter::InteractionModel::StatusCode::ConstraintError)
+    [
+      [entry.new(0_u16, 42_u64, "Root")],
+      [first, entry.new(1_u16, 42_u64, "Duplicate")],
+    ].each do |entries|
+      expect_raises(Matter::ConfigurationError, /NodeEndpointList/) { store.node_endpoint_list = entries }
+      im.remote_node_endpoint_list = entries
+      expect_raises(Matter::ConfigurationError, /NodeEndpointList/) do
+        Matter::Controller::AnchorTransfer::Snapshot.read_remote(im, session,
+          Socket::IPAddress.new("127.0.0.1", 5540), 1_u16)
+      end
+      store.save_state.should eq(before)
+      store.data_version.should eq(version)
+    end
+  ensure
+    im.try(&.close)
+  end
+
   it "accepts NodeEndpointList host boundaries and rejects malformed updates without mutation" do
     store = committed_anchor_store
     valid = TransferDatastore::DatastoreEndpointEntryStruct.new(1_u16, 1_u64, "é" * 16)

@@ -1333,6 +1333,7 @@ module Matter
       # here before UpdateEndpointForNode may change their friendly names.
       def record_endpoint(node_id : UInt64, endpoint_id : UInt16, name : String) : InteractionModel::Status
         return InteractionModel::Status.busy if transfer_pending?
+        return InteractionModel::Status.constraint_error if endpoint_id == DataType::EndpointNumber::ROOT.number
         return InteractionModel::Status.constraint_error unless node_exists?(node_id) && valid_name?(name)
         entries = @node_endpoint_list.reject { |entry| entry.node_id == node_id && entry.endpoint_id == endpoint_id }
         return InteractionModel::Status.resource_exhausted if entries.size >= MAX_NODE_ENTRIES
@@ -1856,6 +1857,16 @@ module Matter
 
         unless entries.all? { |entry| valid_name?(entry.friendly_name) }
           raise Matter::ConfigurationError.new("NodeEndpointList FriendlyName must be at most #{MAX_FRIENDLY_NAME_BYTES} bytes")
+        end
+
+        endpoints = Set(Tuple(UInt64, UInt16)).new
+        entries.each do |entry|
+          if entry.endpoint_id == DataType::EndpointNumber::ROOT.number
+            raise Matter::ConfigurationError.new("NodeEndpointList cannot include the root endpoint")
+          end
+          unless endpoints.add?({entry.node_id, entry.endpoint_id})
+            raise Matter::ConfigurationError.new("NodeEndpointList contains a duplicate endpoint for the same node")
+          end
         end
       end
 
