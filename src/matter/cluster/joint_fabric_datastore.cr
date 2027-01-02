@@ -863,6 +863,7 @@ module Matter
       EPOCH_KEY_BYTES           =   16
       RESERVED_GROUP_ID         = DataType::GroupId::RESERVED.id
       IPK_KEY_SET_ID            = GroupKeyManagement::IPK_KEY_SET_ID
+      RESERVED_KEY_SET_ID       = UInt16::MAX
       ADMINISTRATOR_CAT         =      0xFFFF_u16
       ANCHOR_CAT                =      0xFFFE_u16
       MATTER_EPOCH_UNIX_SECONDS = 946_684_800_i64
@@ -1060,7 +1061,7 @@ module Matter
       def remove_key_set(request : RemoveKeySetRequest) : InteractionModel::Status
         return InteractionModel::Status.busy if transfer_pending?
         id = request.group_key_set_id
-        return InteractionModel::Status.constraint_error if id == IPK_KEY_SET_ID || id == UInt16::MAX
+        return InteractionModel::Status.constraint_error if id == IPK_KEY_SET_ID || id == RESERVED_KEY_SET_ID
         return InteractionModel::Status.not_found unless @group_key_set_list.any?(&.group_key_set_id.==(id))
         in_use = @node_key_set_list.any? do |entry|
           entry.group_key_set_id == id && entry.status_entry.state != DatastoreStateEnum::DeletePending
@@ -1443,6 +1444,7 @@ module Matter
       def reconcile_node_key_sets(node_id : UInt64, key_set_ids : Array(UInt16)) : InteractionModel::Status
         return InteractionModel::Status.busy if transfer_pending?
         return InteractionModel::Status.not_found unless node_exists?(node_id)
+        return InteractionModel::Status.constraint_error if key_set_ids.includes?(RESERVED_KEY_SET_ID)
         ids = key_set_ids.uniq
         entries = @node_key_set_list.reject do |entry|
           entry.node_id == node_id && entry.status_entry.state == DatastoreStateEnum::Committed &&
@@ -1810,6 +1812,16 @@ module Matter
 
       private def validate_node_key_set_list!(entries : Array(DatastoreNodeKeySetEntryStruct)) : Nil
         raise Matter::ConfigurationError.new("NodeKeySetList must have at most #{MAX_NODE_ENTRIES} entries") if entries.size > MAX_NODE_ENTRIES
+
+        ids = Set(Tuple(UInt64, UInt16)).new
+        entries.each do |entry|
+          if entry.group_key_set_id == RESERVED_KEY_SET_ID
+            raise Matter::ConfigurationError.new("NodeKeySetList contains a reserved key set ID")
+          end
+          unless ids.add?({entry.node_id, entry.group_key_set_id})
+            raise Matter::ConfigurationError.new("NodeKeySetList contains a duplicate key set for the same node")
+          end
+        end
       end
 
       private def validate_endpoint_group_id_list!(entries : Array(DatastoreEndpointGroupIDEntryStruct)) : Nil
@@ -1867,7 +1879,7 @@ module Matter
       end
 
       private def valid_key_set?(entry : DatastoreGroupKeySetStruct, allow_ipk : Bool = false) : Bool
-        return false if (entry.group_key_set_id == IPK_KEY_SET_ID && !allow_ipk) || entry.group_key_set_id == UInt16::MAX
+        return false if (entry.group_key_set_id == IPK_KEY_SET_ID && !allow_ipk) || entry.group_key_set_id == RESERVED_KEY_SET_ID
         return false unless entry.group_key_security_policy == DatastoreGroupKeySecurityPolicyEnum::TrustFirst
         keys = {entry.epoch_key0, entry.epoch_key1, entry.epoch_key2}
         times = {entry.epoch_start_time0, entry.epoch_start_time1, entry.epoch_start_time2}
@@ -1884,7 +1896,7 @@ module Matter
       end
 
       private def valid_group_key_set_id?(id : UInt16?) : Bool
-        id.nil? || (id > 0_u16 && id < UInt16::MAX)
+        id.nil? || (id > IPK_KEY_SET_ID && id < RESERVED_KEY_SET_ID)
       end
 
       private def reserved_cat?(cat : UInt16?) : Bool
