@@ -83,6 +83,8 @@ end
 
 private class FakeAnchorReadImClient < Matter::Controller::ImClient
   property? change_status_between_reads = false
+  property snapshot_version : UInt32? = nil
+  property node_list_version : UInt32? = nil
   property remote_friendly_name : String? = nil
   property remote_anchor_root_ca : Bytes? = nil
   property remote_admin_list : Array(Matter::Cluster::JointFabricDatastore::DatastoreAdministratorInformationEntryStruct)? = nil
@@ -147,7 +149,9 @@ private class FakeAnchorReadImClient < Matter::Controller::ImClient
               @source.read_attribute(attribute_id, 1_u8).as(TLV::Any)
             end
     path = Matter::InteractionModel::AttributePath.new(endpoint: endpoint_id, cluster: cluster_id, attribute: attribute_id)
-    data = Matter::InteractionModel::AttributeDataIB.new(path: path, data: value)
+    version = @snapshot_version
+    version = @node_list_version if attribute_id == Matter::Cluster::JointFabricDatastore::ATTR_NODE_LIST
+    data = Matter::InteractionModel::AttributeDataIB.new(path: path, data: value, data_version: version)
     Matter::InteractionModel::ReportDataMessage.new(attribute_reports: [Matter::InteractionModel::AttributeReportIB.new(attribute_data: data)])
   end
 end
@@ -473,6 +477,26 @@ describe Matter::Controller::AnchorTransfer::Workflow do
       Matter::Controller::AnchorTransfer::Snapshot.read_remote(im, session,
         Socket::IPAddress.new("127.0.0.1", 5540), 1_u16)
     end
+  ensure
+    im.try(&.close)
+  end
+
+  it "rejects a different NodeList data version even when both Anchor status reads agree" do
+    source = committed_anchor_store
+    source.begin_anchor_transfer.should be_true
+    im = FakeAnchorReadImClient.new(source)
+    session = authenticated_follow_up_session
+    read = -> {
+      Matter::Controller::AnchorTransfer::Snapshot.read_remote(im, session,
+        Socket::IPAddress.new("127.0.0.1", 5540), 1_u16)
+    }
+    im.snapshot_version = UInt32::MAX
+    im.node_list_version = 0_u32
+    expect_raises(Matter::CommissioningError, /data version changed/) { read.call }
+    im.snapshot_version = 0_u32
+    read.call.status.state.delete_pending?.should be_true
+    im.node_list_version = nil
+    read.call.status.state.delete_pending?.should be_true
   ensure
     im.try(&.close)
   end
