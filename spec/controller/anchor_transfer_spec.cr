@@ -709,6 +709,36 @@ describe Matter::Controller::AnchorTransfer::Workflow do
     im.try(&.close)
   end
 
+  it "rejects invalid and duplicate NodeList identities on assignment and remote Anchor reads" do
+    source = committed_anchor_store
+    source.begin_anchor_transfer.should be_true
+    im = FakeAnchorReadImClient.new(source)
+    session = authenticated_follow_up_session
+    store = committed_anchor_store
+    entry = TransferDatastore::DatastoreNodeInformationEntryStruct
+    limit = Matter::DataType::NodeId::JOINT_FABRIC_EXCLUSIVE_MAXIMUM
+    first = entry.new(1_u64, "First", store.status)
+    store.node_list = [first, entry.new(limit - 1_u64, "Last", store.status)]
+    before = store.save_state
+    version = store.data_version
+    [
+      [entry.new(0_u64, "Zero", store.status)],
+      [entry.new(limit, "Excluded", store.status)],
+      [first, entry.new(1_u64, "Other", source.status)],
+    ].each do |entries|
+      expect_raises(Matter::ConfigurationError, /NodeList/) { store.node_list = entries }
+      store.save_state.should eq(before)
+      store.data_version.should eq(version)
+      im.remote_node_list = entries
+      expect_raises(Matter::ConfigurationError, /NodeList/) do
+        Matter::Controller::AnchorTransfer::Snapshot.read_remote(im, session,
+          Socket::IPAddress.new("127.0.0.1", 5540), 1_u16)
+      end
+    end
+  ensure
+    im.try(&.close)
+  end
+
   it "accepts NodeList host boundaries and rejects malformed updates without mutation" do
     store = committed_anchor_store
     status = TransferDatastore::DatastoreStatusEntryStruct.new(TransferDatastore::DatastoreStateEnum::Committed, 0_u32, 0_u8)
