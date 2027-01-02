@@ -2028,6 +2028,46 @@ describe Matter::Controller::AnchorTransfer::Workflow do
     restored.stage.should eq(TransferStage::Transferred)
   end
 
+  it "rejects matching reserved Node IDs before recording Anchor transfer evidence" do
+    root = Bytes[0x04, 0x11, 0x22]
+    saved = 0
+    save = ->(_item : Matter::Controller::AnchorTransfer::Journal) { saved += 1; nil }
+    [0_u64, Matter::DataType::NodeId::JOINT_FABRIC_EXCLUSIVE_MAXIMUM, UInt64::MAX].each do |invalid|
+      source = Matter::Controller::AnchorTransfer::Journal.new(0xA103_u64)
+      expect_raises(Matter::AuthenticationError, /outgoing Anchor/) do
+        source.bind_source!(invalid, 0xA100_u64, root)
+      end
+      source.source_anchor_node_id.should be_nil
+
+      journal = Matter::Controller::AnchorTransfer::Journal.new(invalid, TransferStage::Requesting)
+      expect_raises(Matter::ConfigurationError, /candidate Node ID/) do
+        Matter::Controller::AnchorTransfer::Workflow.reconcile_request_journal!(journal,
+          TransferDatastore::DatastoreStateEnum::DeletePending, save, invalid)
+      end
+      journal.stage.should eq(TransferStage::Requesting)
+      journal.stage = TransferStage::Completing
+      proof = Matter::Controller::AnchorTransfer::CompletionWitness.new(
+        "nonce", 0xA102_u64, 0xA100_u64, root, invalid, 0xB102_u64, true)
+      expect_raises(Matter::ConfigurationError, /candidate Node ID/) do
+        Matter::Controller::AnchorTransfer::Workflow.reconcile_completion_journal!(
+          journal, proof, save, "nonce", 0xA102_u64, 0xA100_u64, root, 0xB102_u64)
+      end
+      journal.stage.should eq(TransferStage::Completing)
+
+      source.stage = TransferStage::Completing
+      [{invalid, 0xB102_u64}, {0xA102_u64, invalid}].each do |old_id, new_id|
+        witness = Matter::Controller::AnchorTransfer::CompletionWitness.new(
+          "nonce", old_id, 0xA100_u64, root, source.candidate_node_id, new_id, true)
+        expect_raises(Matter::AuthenticationError, /completion witness/) do
+          Matter::Controller::AnchorTransfer::Workflow.reconcile_completion_journal!(
+            source, witness, save, "nonce", old_id, 0xA100_u64, root, new_id)
+        end
+        source.stage.should eq(TransferStage::Completing)
+      end
+    end
+    saved.should eq(0)
+  end
+
   it "reconciles a lost Complete response only with a fresh matching old-Anchor witness" do
     root = Bytes[0x04, 0x11, 0x22]
     journal = Matter::Controller::AnchorTransfer::Journal.new(0xA103_u64, TransferStage::Completing)

@@ -55,6 +55,12 @@ module Matter
         def initialize(@candidate_node_id : UInt64, @stage : Stage = Stage::Ready)
         end
 
+        def verify_candidate_id! : Nil
+          unless DataType::NodeId.valid_joint_fabric?(@candidate_node_id)
+            raise Matter::ConfigurationError.new("Anchor transfer requires a valid candidate Node ID")
+          end
+        end
+
         # Copied can also be reached by reconciling an interrupted rotation,
         # so only earlier stages must have no participant progress.
         def verify_rotation_stage! : Nil
@@ -71,6 +77,9 @@ module Matter
         # After completion the old Datastore can no longer identify the source.
         # Never learn its identity from a retry once the transfer has started.
         def bind_source!(anchor_node_id : UInt64, fabric_id : UInt64, root_public_key : Bytes) : Nil
+          unless DataType::NodeId.valid_joint_fabric?(anchor_node_id)
+            raise Matter::AuthenticationError.new("Invalid outgoing Anchor Node ID")
+          end
           if @stage.ready? && @source_anchor_node_id.nil? && @source_fabric_id.nil? && @source_root_public_key.nil?
             @source_anchor_node_id = anchor_node_id
             @source_fabric_id = fabric_id
@@ -912,7 +921,7 @@ module Matter
                        @finalize_administrators : Operation? = nil,
                        @candidate_old_node_id : UInt64? = nil,
                        @candidate_administrator : Datastore::DatastoreAdministratorInformationEntryStruct? = nil)
-          raise Matter::ConfigurationError.new("Candidate Node ID must be nonzero") if @candidate_node_id == DataType::NodeId::UNSPECIFIED
+          raise Matter::ConfigurationError.new("Invalid candidate Node ID") unless DataType::NodeId.valid_joint_fabric?(@candidate_node_id)
           {@administrator_cat_version, @anchor_cat_version}.each do |version|
             if version && !JointCommissioning::CAT_VERSIONS.includes?(version)
               raise Matter::ConfigurationError.new("Invalid Anchor transfer CAT version override")
@@ -1078,7 +1087,7 @@ module Matter
         def initialize(@source : Datastore, @port : Port, @migration : Migration,
                        @consent : Consent, @save : SaveJournal,
                        @journal : Journal)
-          raise Matter::ConfigurationError.new("Anchor transfer requires a candidate Node ID") if @journal.candidate_node_id == DataType::NodeId::UNSPECIFIED
+          @journal.verify_candidate_id!
           @migration.bind_journal!(@journal, @save)
         end
 
@@ -1179,6 +1188,7 @@ module Matter
                                             remote_state : Datastore::DatastoreStateEnum,
                                             save : SaveJournal,
                                             witnessed_requester_node_id : UInt64? = nil) : Journal
+          journal.verify_candidate_id!
           journal.verify_rotation_stage!
           unless journal.stage.requesting?
             raise Matter::ConfigurationError.new("Anchor transfer is not awaiting request reconciliation")
@@ -1210,6 +1220,7 @@ module Matter
                                                old_fabric_id : UInt64,
                                                old_root_public_key : Bytes,
                                                new_anchor_node_id : UInt64) : Journal
+          journal.verify_candidate_id!
           unless journal.stage.completing?
             raise Matter::ConfigurationError.new("Anchor transfer is not awaiting completion reconciliation")
           end
@@ -1229,7 +1240,8 @@ module Matter
                  witness.old_root_public_key == old_root_public_key &&
                  witness.requester_node_id == journal.candidate_node_id &&
                  witness.new_anchor_node_id == new_anchor_node_id &&
-                 old_anchor_node_id != DataType::NodeId::UNSPECIFIED && new_anchor_node_id != DataType::NodeId::UNSPECIFIED
+                 DataType::NodeId.valid_joint_fabric?(old_anchor_node_id) &&
+                 DataType::NodeId.valid_joint_fabric?(new_anchor_node_id)
             raise Matter::AuthenticationError.new("Old Anchor completion witness does not match the pending transfer")
           end
           journal.persist_change!(save) do |updated|
