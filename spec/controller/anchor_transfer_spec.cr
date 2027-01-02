@@ -1423,6 +1423,40 @@ describe Matter::Controller::AnchorTransfer::Workflow do
     im.try(&.close)
   end
 
+  it "checks Administrator identities on remote reads and before changing a candidate Anchor" do
+    source = committed_anchor_store
+    source.begin_anchor_transfer.should be_true
+    im = FakeAnchorReadImClient.new(source)
+    session = authenticated_follow_up_session
+    candidate = committed_anchor_store
+    before = candidate.save_state
+    version = candidate.data_version
+    limit = Matter::DataType::NodeId::JOINT_FABRIC_EXCLUSIVE_MAXIMUM
+    expect_raises(Matter::ConfigurationError, /Candidate Node ID/) do
+      Matter::Controller::AnchorTransfer::Snapshot.copy!(source, candidate, limit)
+    end
+    entry = TransferDatastore::DatastoreAdministratorInformationEntryStruct
+    [
+      [entry.new(0_u64, "Zero", 1_u16, Bytes[1])],
+      [entry.new(limit, "Reserved", 1_u16, Bytes[1])],
+      [entry.new(1_u64, "First", 1_u16, Bytes[1]), entry.new(1_u64, "Second", 2_u16, Bytes[2])],
+    ].each do |entries|
+      im.remote_admin_list = entries
+      expect_raises(Matter::ConfigurationError, /AdminList/) do
+        Matter::Controller::AnchorTransfer::Snapshot.read_remote(im, session,
+          Socket::IPAddress.new("127.0.0.1", 5540), 1_u16)
+      end
+      source.admin_list = entries
+      expect_raises(Matter::ConfigurationError, /AdminList/) do
+        Matter::Controller::AnchorTransfer::Snapshot.copy!(source, candidate, 0x200_u64)
+      end
+      candidate.save_state.should eq(before)
+      candidate.data_version.should eq(version)
+    end
+  ensure
+    im.try(&.close)
+  end
+
   it "copies all datastore lists and promotes candidate Node ID" do
     source = committed_anchor_store
     source.anchor_root_ca = Bytes[0x15, 0x18]
