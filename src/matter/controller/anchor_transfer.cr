@@ -156,9 +156,25 @@ module Matter
         def read_remote(im : ImClient, session : Session::SecureContext,
                         peer : Socket::IPAddress, endpoint_id : UInt16,
                         require_frozen : Bool? = true) : Datastore
+          # Status timestamps can remain equal across multiple writes in one second.
+          version = nil.as(UInt32?)
+          read = ->(attribute_id : UInt32) {
+            response = im.read_attribute(session, peer, endpoint_id, Datastore::CLUSTER_ID, attribute_id)
+            reports = response.attribute_reports
+            data = reports.first.attribute_data if reports && reports.size == 1
+            unless data
+              raise Matter::ProtocolError.new("Expected one data report for Anchor Datastore attribute #{attribute_id}")
+            end
+            if current = data.data_version
+              if version && current != version
+                raise Matter::CommissioningError.new("Old Anchor Datastore data version changed during transfer read")
+              end
+              version = current
+            end
+            data.data.to_slice
+          }
           source = Datastore.new(DataType::EndpointNumber.new(endpoint_id))
-          source.status = Datastore::DatastoreStatusEntryStruct.from_slice(read(im, session, peer,
-            endpoint_id, Datastore::ATTR_STATUS))
+          source.status = Datastore::DatastoreStatusEntryStruct.from_slice(read.call(Datastore::ATTR_STATUS))
           expected_state = case require_frozen
                            when true  then Datastore::DatastoreStateEnum::DeletePending
                            when false then Datastore::DatastoreStateEnum::Committed
@@ -166,31 +182,21 @@ module Matter
           unless expected_state ? source.status.state == expected_state : source.status.state.in?(Datastore::DatastoreStateEnum::Committed, Datastore::DatastoreStateEnum::DeletePending)
             raise Matter::CommissioningError.new("Old Anchor Datastore has an invalid state for transfer")
           end
-          source.anchor_root_ca = Bytes.from_tlv(read(im, session, peer, endpoint_id, Datastore::ATTR_ANCHOR_ROOT_CA))
-          source.anchor_node_id = UInt64.from_tlv(read(im, session, peer, endpoint_id, Datastore::ATTR_ANCHOR_NODE_ID))
-          source.anchor_vendor_id = UInt16.from_tlv(read(im, session, peer, endpoint_id, Datastore::ATTR_ANCHOR_VENDOR_ID))
-          source.friendly_name = String.from_tlv(read(im, session, peer, endpoint_id, Datastore::ATTR_FRIENDLY_NAME))
-          source.group_key_set_list = Array(Datastore::DatastoreGroupKeySetStruct).from_tlv(read(im, session, peer,
-            endpoint_id, Datastore::ATTR_GROUP_KEY_SET_LIST))
-          source.group_list = Array(Datastore::DatastoreGroupInformationEntryStruct).from_tlv(read(im, session, peer,
-            endpoint_id, Datastore::ATTR_GROUP_LIST))
-          source.node_list = Array(Datastore::DatastoreNodeInformationEntryStruct).from_tlv(read(im, session, peer,
-            endpoint_id, Datastore::ATTR_NODE_LIST))
-          source.admin_list = Array(Datastore::DatastoreAdministratorInformationEntryStruct).from_tlv(read(im, session, peer,
-            endpoint_id, Datastore::ATTR_ADMIN_LIST))
+          source.anchor_root_ca = Bytes.from_tlv(read.call(Datastore::ATTR_ANCHOR_ROOT_CA))
+          source.anchor_node_id = UInt64.from_tlv(read.call(Datastore::ATTR_ANCHOR_NODE_ID))
+          source.anchor_vendor_id = UInt16.from_tlv(read.call(Datastore::ATTR_ANCHOR_VENDOR_ID))
+          source.friendly_name = String.from_tlv(read.call(Datastore::ATTR_FRIENDLY_NAME))
+          source.group_key_set_list = Array(Datastore::DatastoreGroupKeySetStruct).from_tlv(read.call(Datastore::ATTR_GROUP_KEY_SET_LIST))
+          source.group_list = Array(Datastore::DatastoreGroupInformationEntryStruct).from_tlv(read.call(Datastore::ATTR_GROUP_LIST))
+          source.node_list = Array(Datastore::DatastoreNodeInformationEntryStruct).from_tlv(read.call(Datastore::ATTR_NODE_LIST))
+          source.admin_list = Array(Datastore::DatastoreAdministratorInformationEntryStruct).from_tlv(read.call(Datastore::ATTR_ADMIN_LIST))
           validate_administrator_ids!(source)
-          source.endpoint_group_id_list = Array(Datastore::DatastoreEndpointGroupIDEntryStruct).from_tlv(read(im, session, peer,
-            endpoint_id, Datastore::ATTR_ENDPOINT_GROUP_ID_LIST))
-          source.endpoint_binding_list = Array(Datastore::DatastoreEndpointBindingEntryStruct).from_tlv(read(im, session, peer,
-            endpoint_id, Datastore::ATTR_ENDPOINT_BINDING_LIST))
-          source.node_key_set_list = Array(Datastore::DatastoreNodeKeySetEntryStruct).from_tlv(read(im, session, peer,
-            endpoint_id, Datastore::ATTR_NODE_KEY_SET_LIST))
-          source.node_acl_list = Array(Datastore::DatastoreACLEntryStruct).from_tlv(read(im, session, peer,
-            endpoint_id, Datastore::ATTR_NODE_ACL_LIST))
-          source.node_endpoint_list = Array(Datastore::DatastoreEndpointEntryStruct).from_tlv(read(im, session, peer,
-            endpoint_id, Datastore::ATTR_NODE_ENDPOINT_LIST))
-          final_status = Datastore::DatastoreStatusEntryStruct.from_slice(read(im, session, peer,
-            endpoint_id, Datastore::ATTR_STATUS))
+          source.endpoint_group_id_list = Array(Datastore::DatastoreEndpointGroupIDEntryStruct).from_tlv(read.call(Datastore::ATTR_ENDPOINT_GROUP_ID_LIST))
+          source.endpoint_binding_list = Array(Datastore::DatastoreEndpointBindingEntryStruct).from_tlv(read.call(Datastore::ATTR_ENDPOINT_BINDING_LIST))
+          source.node_key_set_list = Array(Datastore::DatastoreNodeKeySetEntryStruct).from_tlv(read.call(Datastore::ATTR_NODE_KEY_SET_LIST))
+          source.node_acl_list = Array(Datastore::DatastoreACLEntryStruct).from_tlv(read.call(Datastore::ATTR_NODE_ACL_LIST))
+          source.node_endpoint_list = Array(Datastore::DatastoreEndpointEntryStruct).from_tlv(read.call(Datastore::ATTR_NODE_ENDPOINT_LIST))
+          final_status = Datastore::DatastoreStatusEntryStruct.from_slice(read.call(Datastore::ATTR_STATUS))
           unless final_status.state == source.status.state &&
                  final_status.update_timestamp == source.status.update_timestamp
             raise Matter::CommissioningError.new("Old Anchor Datastore changed during transfer read")
@@ -291,15 +297,6 @@ module Matter
               raise Matter::ConfigurationError.new("Anchor snapshot AdminList requires unique, valid Administrator Node IDs")
             end
           end
-        end
-
-        private def read(im : ImClient, session : Session::SecureContext,
-                         peer : Socket::IPAddress, endpoint_id : UInt16,
-                         attribute_id : UInt32) : Bytes
-          response = im.read_attribute(session, peer, endpoint_id, Datastore::CLUSTER_ID, attribute_id)
-          data = response.attribute_reports.try(&.find(&.attribute_data)).try(&.attribute_data).try(&.data)
-          raise Matter::ProtocolError.new("Anchor Datastore attribute #{attribute_id} read returned no data") unless data
-          data.to_slice
         end
       end
 
