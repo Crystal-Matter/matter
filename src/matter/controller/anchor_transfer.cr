@@ -227,23 +227,40 @@ module Matter
               raise Matter::ConfigurationError.new("Candidate Anchor Node ID already exists in the source NodeList")
             end
           end
-          candidate.anchor_root_ca = source.anchor_root_ca.dup
-          candidate.anchor_node_id = candidate_node_id
-          candidate.anchor_vendor_id = source.anchor_vendor_id
-          candidate.friendly_name = source.friendly_name.dup
-          candidate.group_key_set_list = copy_list(Datastore::DatastoreGroupKeySetStruct, source.group_key_set_list)
-          candidate.group_list = copy_list(Datastore::DatastoreGroupInformationEntryStruct, source.group_list)
-          candidate.node_list = copy_list(Datastore::DatastoreNodeInformationEntryStruct, source.node_list)
-          candidate.admin_list = copy_list(Datastore::DatastoreAdministratorInformationEntryStruct, source.admin_list)
-          candidate.endpoint_group_id_list = copy_list(Datastore::DatastoreEndpointGroupIDEntryStruct, source.endpoint_group_id_list)
-          candidate.endpoint_binding_list = copy_list(Datastore::DatastoreEndpointBindingEntryStruct, source.endpoint_binding_list)
-          candidate.node_key_set_list = copy_list(Datastore::DatastoreNodeKeySetEntryStruct, source.node_key_set_list)
-          candidate.node_acl_list = copy_list(Datastore::DatastoreACLEntryStruct, source.node_acl_list)
-          candidate.node_endpoint_list = copy_list(Datastore::DatastoreEndpointEntryStruct, source.node_endpoint_list)
+          # Remapping can introduce duplicate list entries even when both node IDs
+          # passed the participant checks. Validate the result off the live cluster.
+          staged = Datastore.new(candidate.endpoint_id)
+          staged.anchor_root_ca = source.anchor_root_ca.dup
+          staged.anchor_node_id = candidate_node_id
+          staged.anchor_vendor_id = source.anchor_vendor_id
+          staged.friendly_name = source.friendly_name.dup
+          staged.group_key_set_list = copy_list(Datastore::DatastoreGroupKeySetStruct, source.group_key_set_list)
+          staged.group_list = copy_list(Datastore::DatastoreGroupInformationEntryStruct, source.group_list)
+          staged.node_list = copy_list(Datastore::DatastoreNodeInformationEntryStruct, source.node_list)
+          staged.admin_list = copy_list(Datastore::DatastoreAdministratorInformationEntryStruct, source.admin_list)
+          staged.endpoint_group_id_list = copy_list(Datastore::DatastoreEndpointGroupIDEntryStruct, source.endpoint_group_id_list)
+          staged.endpoint_binding_list = copy_list(Datastore::DatastoreEndpointBindingEntryStruct, source.endpoint_binding_list)
+          staged.node_key_set_list = copy_list(Datastore::DatastoreNodeKeySetEntryStruct, source.node_key_set_list)
+          staged.node_acl_list = copy_list(Datastore::DatastoreACLEntryStruct, source.node_acl_list)
+          staged.node_endpoint_list = copy_list(Datastore::DatastoreEndpointEntryStruct, source.node_endpoint_list)
           if old_id = candidate_old_node_id
-            remap_candidate_identity!(candidate, old_id, candidate_node_id,
+            remap_candidate_identity!(staged, old_id, candidate_node_id,
               candidate_administrator.as(Datastore::DatastoreAdministratorInformationEntryStruct))
           end
+
+          candidate.anchor_root_ca = staged.anchor_root_ca
+          candidate.anchor_node_id = staged.anchor_node_id
+          candidate.anchor_vendor_id = staged.anchor_vendor_id
+          candidate.friendly_name = staged.friendly_name
+          candidate.group_key_set_list = staged.group_key_set_list
+          candidate.group_list = staged.group_list
+          candidate.node_list = staged.node_list
+          candidate.admin_list = staged.admin_list
+          candidate.endpoint_group_id_list = staged.endpoint_group_id_list
+          candidate.endpoint_binding_list = staged.endpoint_binding_list
+          candidate.node_key_set_list = staged.node_key_set_list
+          candidate.node_acl_list = staged.node_acl_list
+          candidate.node_endpoint_list = staged.node_endpoint_list
           candidate.status = Datastore::DatastoreStatusEntryStruct.new(
             Datastore::DatastoreStateEnum::Committed,
             source.status.update_timestamp, 0_u8)
@@ -255,6 +272,7 @@ module Matter
 
         private def remap_candidate_identity!(candidate : Datastore, old_id : UInt64, new_id : UInt64,
                                               administrator : Datastore::DatastoreAdministratorInformationEntryStruct) : Nil
+          administrator.icac = administrator.icac.dup
           candidate.admin_list = candidate.admin_list.map { |entry| entry.node_id == old_id ? administrator : entry }
           candidate.node_list = candidate.node_list.map do |entry|
             entry.node_id = new_id if entry.node_id == old_id

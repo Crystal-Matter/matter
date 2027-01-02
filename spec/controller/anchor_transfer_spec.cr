@@ -1528,6 +1528,37 @@ describe Matter::Controller::AnchorTransfer::Workflow do
     candidate.admin_list.first.icac.should eq(Bytes[3])
   end
 
+  it "leaves the candidate unchanged when a replacement credential or remapped list is invalid" do
+    old_id = 0xA103_u64
+    new_id = 0xB102_u64
+    source = committed_anchor_store
+    source.anchor_root_ca = Bytes[1]
+    admin = TransferDatastore::DatastoreAdministratorInformationEntryStruct
+    source.admin_list = [admin.new(old_id, "candidate", 1_u16, Bytes[1])]
+    candidate = committed_anchor_store
+    candidate.anchor_root_ca = Bytes[2]
+    candidate.anchor_node_id = old_id
+    before = candidate.save_state
+    version = candidate.data_version
+    replacement = admin.new(new_id, "new Anchor", 2_u16, Bytes.new(TransferDatastore::MAX_ADMIN_ICAC_BYTES + 1))
+    expect_raises(Matter::ConfigurationError, /AdminList/) do
+      Matter::Controller::AnchorTransfer::Snapshot.copy!(source, candidate, new_id, old_id, replacement)
+    end
+    candidate.save_state.should eq(before)
+    candidate.data_version.should eq(version)
+
+    replacement.icac = Bytes[3]
+    source.node_key_set_list = [old_id, new_id].map do |id|
+      TransferDatastore::DatastoreNodeKeySetEntryStruct.new(id, 1_u16, source.status)
+    end
+    expect_raises(Matter::ConfigurationError, /NodeKeySetList/) do
+      Matter::Controller::AnchorTransfer::Snapshot.copy!(source, candidate, new_id, old_id, replacement)
+    end
+    candidate.save_state.should eq(before)
+    candidate.data_version.should eq(version)
+    source.node_key_set_list.map(&.node_id).should eq([old_id, new_id])
+  end
+
   it "replaces the candidate's old fabric identity throughout the copied Datastore" do
     old_id = 0xA103_u64
     new_id = 0xB102_u64
@@ -1560,6 +1591,7 @@ describe Matter::Controller::AnchorTransfer::Workflow do
     Matter::Controller::AnchorTransfer::Snapshot.copy!(source, candidate, new_id, old_id, replacement)
 
     candidate.anchor_node_id.should eq(new_id)
+    replacement.icac[0] = 4_u8
     candidate.admin_list.map(&.node_id).should eq([new_id, 0xA102_u64])
     candidate.admin_list.first.icac.should eq(Bytes[3])
     candidate.node_list.first.node_id.should eq(new_id)
