@@ -1767,6 +1767,16 @@ module Matter
         unless entries.all? { |entry| valid_name?(entry.friendly_name) }
           raise Matter::ConfigurationError.new("NodeList FriendlyName must be at most #{MAX_FRIENDLY_NAME_BYTES} bytes")
         end
+
+        ids = Set(UInt64).new
+        entries.each do |entry|
+          unless DataType::NodeId.valid_joint_fabric?(entry.node_id)
+            raise Matter::ConfigurationError.new("NodeList contains an invalid Joint Fabric node ID")
+          end
+          unless ids.add?(entry.node_id)
+            raise Matter::ConfigurationError.new("NodeList contains a duplicate node ID")
+          end
+        end
       end
 
       private def validate_group_list!(entries : Array(DatastoreGroupInformationEntryStruct)) : Nil
