@@ -178,6 +178,7 @@ module Matter
             endpoint_id, Datastore::ATTR_NODE_LIST))
           source.admin_list = Array(Datastore::DatastoreAdministratorInformationEntryStruct).from_tlv(read(im, session, peer,
             endpoint_id, Datastore::ATTR_ADMIN_LIST))
+          validate_administrator_ids!(source)
           source.endpoint_group_id_list = Array(Datastore::DatastoreEndpointGroupIDEntryStruct).from_tlv(read(im, session, peer,
             endpoint_id, Datastore::ATTR_ENDPOINT_GROUP_ID_LIST))
           source.endpoint_binding_list = Array(Datastore::DatastoreEndpointBindingEntryStruct).from_tlv(read(im, session, peer,
@@ -200,7 +201,10 @@ module Matter
         def copy!(source : Datastore, candidate : Datastore, candidate_node_id : UInt64,
                   candidate_old_node_id : UInt64? = nil,
                   candidate_administrator : Datastore::DatastoreAdministratorInformationEntryStruct? = nil) : Nil
-          raise Matter::ConfigurationError.new("Candidate Node ID must be nonzero") if candidate_node_id == DataType::NodeId::UNSPECIFIED
+          unless DataType::NodeId.valid_joint_fabric?(candidate_node_id)
+            raise Matter::ConfigurationError.new("Candidate Node ID must be a valid Joint Fabric node ID")
+          end
+          validate_administrator_ids!(source)
           unless source.status.state.in?(Datastore::DatastoreStateEnum::Committed,
                    Datastore::DatastoreStateEnum::DeletePending)
             raise Matter::CommissioningError.new("Source Anchor Datastore cannot be copied while pending")
@@ -277,6 +281,15 @@ module Matter
               entry.acl_entry = acl
             end
             entry
+          end
+        end
+
+        private def validate_administrator_ids!(source : Datastore) : Nil
+          ids = Set(UInt64).new
+          source.admin_list.each do |entry|
+            unless DataType::NodeId.valid_joint_fabric?(entry.node_id) && ids.add?(entry.node_id)
+              raise Matter::ConfigurationError.new("Anchor snapshot AdminList requires unique, valid Administrator Node IDs")
+            end
           end
         end
 
